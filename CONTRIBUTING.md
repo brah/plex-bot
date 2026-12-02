@@ -15,6 +15,7 @@ ruff check .
 
 To run the bot itself you need a Discord token and Tautulli; see [Install](README.md#install). CI runs
 ruff and pytest on Python 3.12 and the Docker image's Python, and builds the image and checks it starts.
+Once CI passes on `main`, the image is published as `ghcr.io/brah/plex-bot:dev`.
 
 ## Where things live
 

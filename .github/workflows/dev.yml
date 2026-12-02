@@ -1,0 +1,49 @@
+name: Dev image
+
+# ghcr.io/brah/plex-bot:dev follows main: published after CI passes on each push to it.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write  # publish the image to ghcr.io
+
+# A newer push replaces a build still running, so :dev never goes back to an older commit.
+concurrency:
+  group: dev-image
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: Publish the dev image
+    # Only pushes: a pull request from a fork's own main branch also matches the branch filter.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0  # the tags, for git describe
+
+      - name: Version
+        # Like "1.6.2-5-gabc1234": five commits past 1.6.2.
+        run: echo "VERSION=$(git describe --tags --always | sed 's/^v//')" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: ghcr.io/${{ github.repository }}:dev

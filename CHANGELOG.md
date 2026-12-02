@@ -11,6 +11,7 @@ What changed in each release, newest first. Releases are also on
 - Top-watcher roles can go to just one or two of the top three places; before, none were handed out unless all three were set.
 - Top-watcher roles move to the new top three once a day, without anyone running `/plex top`.
 - `discord.top_role_days` sets how many days of watching decide the top-watcher roles, and `/plex top`'s default (7).
+- `ghcr.io/brah/plex-bot:dev`, a Docker image of `main` for trying changes before they're released.
 
 ## 1.6.2 - 2026-11-24
 

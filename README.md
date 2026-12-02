@@ -161,7 +161,7 @@ In `config.json`, change any `localhost` address as in **Point it at Tautulli**.
 | Stop | `docker compose stop plexbot` |
 | Back up user links | `docker compose cp plexbot:/data/map.json map.json` |
 
-`latest` moves with every release. To choose when you upgrade, pin a version instead: `ghcr.io/brah/plex-bot:1` takes new features and fixes but never a change that needs you to edit your setup, and `ghcr.io/brah/plex-bot:1.0.0` never moves. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
+`latest` moves with every release. To choose when you upgrade, pin a version instead: `ghcr.io/brah/plex-bot:1` takes new features and fixes but never a change that needs you to edit your setup, and `ghcr.io/brah/plex-bot:1.0.0` never moves. `ghcr.io/brah/plex-bot:dev` follows `main` for changes not yet released, and can break. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
 **No Compose file yet?** In an empty folder, download the ready-made one and its settings file, fill in `.env`, then run `docker compose up -d`. It needs Compose 2.24 or newer.
 
