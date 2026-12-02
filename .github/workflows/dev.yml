@@ -9,23 +9,44 @@ on:
 
 permissions:
   contents: read
+  actions: read  # CI results, to find main's newest commit that passed
   packages: write  # publish the image to ghcr.io
 
-# A newer push replaces a build still running, so :dev never goes back to an older commit.
+# A newer run replaces one still running. Each builds main's newest commit, so the last run never
+# publishes an older one, even when CI runs finish out of order.
 concurrency:
   group: dev-image
   cancel-in-progress: true
 
 jobs:
-  publish:
-    name: Publish the dev image
+  newest:
+    name: Newest commit on main that passed CI
     # Only pushes: a pull request from a fork's own main branch also matches the branch filter.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.find.outputs.sha }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # No sha while its CI is running (that run's end starts this again) or after it failed.
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          ci=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event push --commit "$sha" \
+            --json conclusion --jq '.[0].conclusion')
+          echo "main is at $sha, CI: ${ci:-not run}"
+          if [ "$ci" = success ]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; fi
+
+  publish:
+    name: Publish the dev image
+    needs: newest
+    if: needs.newest.outputs.sha != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.newest.outputs.sha }}
           fetch-depth: 0  # the tags, for git describe
 
       - name: Version
