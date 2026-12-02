@@ -1,6 +1,7 @@
 # Local state / secrets — must never be baked into the image (supplied via volumes)
 config.json
 map.json
+top_roles.json
 cache/
 .env
 .env.*

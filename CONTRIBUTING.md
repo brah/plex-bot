@@ -28,7 +28,7 @@ The bot is the `plexbot` package; `python -m plexbot` runs it.
 | `plexbot/ui/` | Everything users see: colours, text formatting, images, charts, the Wrapped slides, and the `Reply` builder. |
 | `plexbot/tautulli_wrapper.py` | The Tautulli, TMDB, Sonarr and Radarr API clients. |
 | `plexbot/media_cache.py` | A local copy of the library for autocomplete, random picks and recommendations. |
-| `plexbot/utilities.py` | Links between Plex users and Discord members (`map.json`), viewer names and avatars, log redaction. |
+| `plexbot/utilities.py` | Links between Plex users and Discord members (`map.json`), top-watcher roles (`top_roles.json`), viewer names and avatars, log redaction. |
 | `plexbot/config.py` | Every setting with its default. |
 | `plexbot/errors.py` | Error handling for commands, buttons and menus. |
 | `plexbot/version.py` | The bot's version, from its git tag, and the startup check for a newer release on GitHub. |
@@ -56,9 +56,9 @@ The bot is the `plexbot` package; `python -m plexbot` runs it.
 - **Settings**: read with `config.get(section, key)`. A new setting goes in `plexbot/config.py` with
   its default, and gets a `PLEXBOT_<SECTION>_<KEY>` environment variable for free, typed from the
   default.
-- **Files**: state (`config.json`, `map.json`, `cache/`, `plexbot.log`) resolves against the working
-  directory, and code and assets against `__file__`. In Docker the code sits read-only in `/app` and
-  `/data` is the only writable path.
+- **Files**: state (`config.json`, `map.json`, `top_roles.json`, `cache/`, `plexbot.log`) resolves
+  against the working directory, and code and assets against `__file__`. In Docker the code sits
+  read-only in `/app` and `/data` is the only writable path.
 - **Intents**: the bot always needs Server Members. Message Content is only requested when
   `core.legacy_text_commands` is on, and only serves the redirect from old text commands like `plex status`.
   An `@PlexBot` mention works as a prefix either way.

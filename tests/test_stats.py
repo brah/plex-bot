@@ -275,10 +275,68 @@ class TestCommands:
         _run(run, tautulli)
         assert assigned == [["alice", "bob", "cara"]]
 
+    def test_top_role_days_sets_the_default_and_the_ranking_behind_roles(self, monkeypatch):
+        Recorder(monkeypatch)
+        assigned = []
+
+        async def fake_assign(self, guild, rows):
+            assigned.append(guild)
+
+        real_get = plex_stats.config.get
+        monkeypatch.setattr(plex_stats.config, "get",
+                            lambda section, key: 30 if key == "top_role_days" else real_get(section, key))
+        monkeypatch.setattr(PlexStats, "_assign_top_roles", fake_assign)
+        tautulli = FakeTautulli([])
+        tautulli.home_stats = {"top_users": TOP_USERS}
+
+        async def run(bot, cog):
+            ix = interaction(bot)
+            monkeypatch.setattr(type(ix), "guild", property(lambda self: "guild"))
+            await PlexStats.top.callback(cog, ix, days=None)
+            await PlexStats.top.callback(cog, ix, days=7)
+
+        _run(run, tautulli)
+        assert [call["time_range"] for call in tautulli.home_stats_calls] == [30, 7]
+        assert assigned == ["guild"]
+
+    def test_daily_role_move_uses_the_ranking_in_every_server(self, monkeypatch):
+        assigned = []
+
+        async def fake_assign(self, guild, rows):
+            assigned.append((guild, [r["user"] for r in rows]))
+
+        monkeypatch.setattr(PlexStats, "_assign_top_roles", fake_assign)
+        monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [0, 5, 0])
+        tautulli = FakeTautulli([])
+        tautulli.home_stats = {"top_users": TOP_USERS}
+
+        async def run(bot, cog):
+            monkeypatch.setattr(type(bot), "guilds", property(lambda self: ["one", "two"]))
+            await PlexStats.move_top_roles.coro(cog)
+
+        _run(run, tautulli)
+        assert tautulli.home_stats_calls[0]["time_range"] == 7
+        assert assigned == [("one", ["alice", "bob", "cara"]), ("two", ["alice", "bob", "cara"])]
+
+    def test_daily_role_move_skips_tautulli_without_roles_and_survives_it_being_down(self, monkeypatch):
+        assigned = []
+
+        async def fake_assign(self, guild, rows):
+            assigned.append(guild)
+
+        monkeypatch.setattr(PlexStats, "_assign_top_roles", fake_assign)
+        down = FakeTautulli([], reachable=False)
+        monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [0, 0, 0])
+        _run(lambda bot, cog: PlexStats.move_top_roles.coro(cog), down)
+        assert down.home_stats_calls == []
+        monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [1, 0, 0])
+        _run(lambda bot, cog: PlexStats.move_top_roles.coro(cog), down)
+        assert assigned == []
+
     def test_top_roles_move_with_the_ranking(self, monkeypatch):
         class Role:
             def __init__(self, role_id, position):
-                self.id, self.position, self.members = role_id, position, []
+                self.id, self.position, self.members, self.name = role_id, position, [], f"role {role_id}"
 
             def __gt__(self, other):
                 return self.position > other.position
@@ -309,8 +367,7 @@ class TestCommands:
         guild = SimpleNamespace(get_role={1: first, 2: second, 3: third}.get,
                                 get_member={42: alice, 43: bob, 44: eve}.get,
                                 me=SimpleNamespace(top_role=Role(0, 10)))
-        role_ids = {"top_role_id": "1", "second_role_id": "2", "third_role_id": "3"}
-        monkeypatch.setattr(plex_stats.config, "get", lambda section, key, default=None: role_ids.get(key, default))
+        monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [1, 2, 3])
         monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(lambda: [
             {"plex_username": "alice", "discord_id": "42"}, {"plex_username": "bob", "discord_id": "43"},
             {"plex_username": "eve", "discord_id": "44"},
@@ -328,6 +385,21 @@ class TestCommands:
         calls.clear()
         asyncio.run(PlexStats._assign_top_roles(None, guild, rows))
         assert calls == []
+
+        # Second place has no role now, and bob overtook alice.
+        monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [1, 0, 3])
+        asyncio.run(PlexStats._assign_top_roles(None, guild, [{"user": "bob"}, {"user": "alice"}, {"user": "eve"}]))
+        assert bob.roles == [second, first]  # a role the bot no longer manages stays put
+        assert alice.roles == []
+        assert eve.roles == [third]
+
+        # First place's role is now above the bot's own: only that place is skipped.
+        monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [1, 2, 3])
+        guild.me = SimpleNamespace(top_role=Role(0, 4.5))
+        asyncio.run(PlexStats._assign_top_roles(None, guild, [{"user": "eve"}, {"user": "alice"}, {"user": "bob"}]))
+        assert eve.roles == []
+        assert alice.roles == [second]
+        assert bob.roles == [first, third]
 
     def test_top_tautulli_down(self, monkeypatch):
         recorder = Recorder(monkeypatch)

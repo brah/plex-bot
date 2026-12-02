@@ -1,4 +1,4 @@
-"""/plexadmin users, link, unlink and ignore against a temporary map.json and fake Tautulli users."""
+"""/plexadmin users, link, unlink, ignore and roles against a temporary map.json and fake Tautulli users."""
 
 import asyncio
 import json
@@ -10,6 +10,7 @@ import pytest
 
 from plexbot.cogs.user_management import UserManagement, users_card
 from fakes import GUILD_ID, FakeTautulli, Recorder, interaction
+from plexbot import utilities
 from plexbot.utilities import UserMappings
 
 USERS = [
@@ -189,6 +190,81 @@ def test_admin_commands_registered_and_old_names_redirect():
         return [path for path, _command in command_paths(bot)]
 
     paths = _run(run)
-    assert {"/plexadmin users", "/plexadmin link", "/plexadmin unlink", "/plexadmin ignore"} <= set(paths)
+    assert {"/plexadmin users", "/plexadmin link", "/plexadmin unlink", "/plexadmin ignore",
+            "/plexadmin roles"} <= set(paths)
     assert slash_equivalent("mapdiscord", paths) == "/plexadmin link"
     assert slash_equivalent("ignore", paths) == "/plexadmin ignore"
+
+
+class _Role(SimpleNamespace):
+    def __lt__(self, other):
+        return self.position < other.position
+
+
+def _role(role_id, *, position=1, assignable=True, default=False, managed=False):
+    return _Role(id=role_id, position=position, mention=f"<@&{role_id}>", managed=managed,
+                 is_default=lambda: default, is_assignable=lambda: assignable)
+
+
+def _admin(*, manage_roles=True, top=10, user_id=42):
+    return SimpleNamespace(id=user_id, guild_permissions=SimpleNamespace(manage_roles=manage_roles),
+                           top_role=_Role(position=top))
+
+
+def _roles(monkeypatch, tmp_path, guild_roles, *, user=None, **options):
+    """Run /plexadmin roles in a guild holding guild_roles; returns what it sent and saved."""
+    path = tmp_path / "top_roles.json"
+    monkeypatch.setattr(utilities, "_TOP_ROLES_FILE", str(path))
+    recorder = Recorder(monkeypatch)
+    guild = SimpleNamespace(get_role={role.id: role for role in guild_roles}.get, owner_id=1,
+                            _resolve_channel=lambda _id: None)
+
+    async def run(bot, cog):
+        ix = interaction(bot)
+        ix.user = user or _admin()
+        kwargs = {"first": None, "second": None, "third": None, "remove": None} | options
+        with monkeypatch.context() as patch:
+            patch.setattr(type(ix), "guild", property(lambda self: guild))
+            await UserManagement.roles.callback(cog, ix, **kwargs)
+
+    _run(run)
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    return _sent(recorder), saved
+
+
+def test_roles_sets_any_place_and_warns_about_ones_out_of_reach(monkeypatch, tmp_path):
+    king, three = _role(5), _role(7, assignable=False)
+    sent, saved = _roles(monkeypatch, tmp_path, [king, three], first=king, third=three)
+    assert saved == {"top_role_id": 5, "second_role_id": 0, "third_role_id": 7}
+    assert sent.split("\n")[:3] == ["🥇 <@&5>", "🥈 no role", "🥉 <@&7>"]
+    assert "The bot can't hand out <@&7>." in sent
+
+    sent, saved = _roles(monkeypatch, tmp_path, [king, three], remove="third")
+    assert saved == {"top_role_id": 5, "second_role_id": 0, "third_role_id": 0}
+
+
+def test_roles_bare_shows_without_saving(monkeypatch, tmp_path):
+    sent, saved = _roles(monkeypatch, tmp_path, [])
+    assert sent.startswith("🥇 no role")
+    assert saved is None
+
+
+def test_roles_refuses_everyone_and_bot_roles(monkeypatch, tmp_path):
+    sent, saved = _roles(monkeypatch, tmp_path, [], first=_role(1, default=True))
+    assert "The bot can't hand out <@&1>." in sent
+    assert saved is None
+
+
+@pytest.mark.parametrize("user", [_admin(manage_roles=False), _admin(top=5)])
+def test_roles_refuses_a_role_the_admin_couldnt_hand_out_themselves(monkeypatch, tmp_path, user):
+    moderator = _role(5, position=5)
+    sent, saved = _roles(monkeypatch, tmp_path, [moderator], user=user, first=moderator)
+    assert "You can't hand out <@&5> yourself" in sent
+    assert saved is None
+
+
+def test_roles_lets_the_owner_pick_any_role(monkeypatch, tmp_path):
+    moderator = _role(5, position=50)
+    _sent_text, saved = _roles(monkeypatch, tmp_path, [moderator], user=_admin(manage_roles=False, user_id=1),
+                               first=moderator)
+    assert saved["top_role_id"] == 5

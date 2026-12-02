@@ -1,4 +1,5 @@
-"""Plex user to Discord member links (map.json), viewer names and avatars, and log redaction."""
+"""Plex user to Discord member links (map.json), top-watcher roles (top_roles.json), viewer names and
+avatars, and log redaction."""
 
 import json
 import logging
@@ -55,6 +56,22 @@ class RedactSecrets(logging.Filter):
             text = record.exc_text or logging.Formatter().formatException(record.exc_info)
             record.exc_text = redact(text, secrets)
         return True
+
+
+def _write_safely(path: Path, text: str) -> None:
+    """Write a temporary file and swap it in, so a crash can't leave half a file. Raises OSError.
+
+    A Docker single-file bind mount can't be swapped, so then it writes in place after a .bak copy.
+    """
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    try:
+        os.replace(temporary, path)
+    except OSError:
+        if path.exists():
+            shutil.copyfile(path, path.with_name(path.name + ".bak"))
+        path.write_text(text, encoding="utf-8")
+        temporary.unlink(missing_ok=True)
 
 
 class MappingsUnavailable(Exception):
@@ -142,25 +159,11 @@ class UserMappings:
 
     @classmethod
     def save_user_mappings(cls, data: List[Dict[str, Any]]) -> None:
-        """Write the mappings. Raises MappingsUnavailable or OSError; never wipes an unreadable file.
-
-        Writes a temporary file and swaps it in, so a crash can't leave half a file. A Docker
-        single-file bind mount can't be swapped, so then it writes in place after a .bak copy.
-        """
+        """Write the mappings. Raises MappingsUnavailable or OSError; never wipes an unreadable file."""
         if cls.is_unreadable():
             raise MappingsUnavailable(f"{cls._mapping_file} couldn't be read")
         data = normalise_mappings(data)
-        text = json.dumps(data, indent=4)
-        path = cls._path()
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(text, encoding="utf-8")
-        try:
-            os.replace(temporary, path)
-        except OSError:
-            if path.exists():
-                shutil.copyfile(path, path.with_name(path.name + ".bak"))
-            path.write_text(text, encoding="utf-8")
-            temporary.unlink(missing_ok=True)
+        _write_safely(cls._path(), json.dumps(data, indent=4))
         cls._mappings = data
         logger.info("User mappings saved.")
 
@@ -224,6 +227,31 @@ class UserMappings:
         entry["ignore"] = not entry["ignore"]
         cls.save_user_mappings(data)
         return entry["ignore"]
+
+
+# --- top-watcher roles ------------------------------------------------------------
+
+_TOP_ROLE_KEYS = ("top_role_id", "second_role_id", "third_role_id")
+_TOP_ROLES_FILE = "top_roles.json"
+
+
+def top_role_ids() -> List[int]:
+    """First, second and third place's role IDs, 0 for none: as /plexadmin roles saved them, else config's."""
+    try:
+        saved = json.loads(Path(_TOP_ROLES_FILE).read_text(encoding="utf-8"))
+        if not isinstance(saved, dict):
+            raise ValueError("expected a JSON object")
+        return [to_int(saved.get(key)) for key in _TOP_ROLE_KEYS]
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as err:
+        logger.error(f"Couldn't read {_TOP_ROLES_FILE}; using the role IDs in config: {err}")
+    return [to_int(config.get("discord", key)) for key in _TOP_ROLE_KEYS]
+
+
+def save_top_role_ids(role_ids: List[int]) -> None:
+    """Raises OSError."""
+    _write_safely(Path(_TOP_ROLES_FILE), json.dumps(dict(zip(_TOP_ROLE_KEYS, role_ids)), indent=4))
 
 
 # --- Plex viewers as the Discord server knows them ---------------------------

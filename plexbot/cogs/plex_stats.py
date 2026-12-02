@@ -7,7 +7,7 @@ from functools import partial
 from typing import Awaitable, Callable, Optional
 
 import nextcord
-from nextcord.ext import commands
+from nextcord.ext import commands, tasks
 from nextcord.utils import escape_markdown
 
 from plexbot import plays as play_history
@@ -23,8 +23,8 @@ from plexbot.ui.images import fetch_poster_strip, fetch_sectioned_strip, poster_
 from plexbot.ui.theme import Colour, Limits, brand_colour
 from plexbot.utilities import (
     FINISHED_MOVIE_SECONDS, ITEM_KEYS, library_totals,
-    UserMappings, format_duration, ignored_usernames, play_seconds, plex_username, viewer_avatar, viewer_mention,
-    viewer_name,
+    UserMappings, format_duration, ignored_usernames, play_seconds, plex_username, top_role_ids, viewer_avatar,
+    viewer_mention, viewer_name,
 )
 
 logger = logging.getLogger("plexbot.plex_stats")
@@ -32,7 +32,11 @@ logger = logging.getLogger("plexbot.plex_stats")
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 _RANKED = 10
 _PODIUM = 3  # /plex top gives the top three a second line
-_TOP_DAYS = 7  # /plex top's default window, and the ranking that sets roles
+
+
+def _role_days() -> int:
+    """The window behind the top-watcher roles, and /plex top's default."""
+    return max(1, to_int(config.get("discord", "top_role_days"), 7))
 
 
 def rank_prefix(rank: int) -> str:
@@ -489,6 +493,10 @@ class PlexStats(commands.Cog):
         self.bot = bot
         self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
         self.users = PlexUsers(bot, self.tautulli)
+        self.move_top_roles.start()  # type: ignore[attr-defined]
+
+    def cog_unload(self):
+        self.move_top_roles.cancel()  # type: ignore[attr-defined]
 
     def _name(self, row: dict) -> str:
         return viewer_name(self.bot, row)
@@ -511,25 +519,20 @@ class PlexStats(commands.Cog):
         self,
         interaction: nextcord.Interaction,
         days: int = nextcord.SlashOption(
-            description="How many days back (default 7)", required=False,
+            description="How many days back (default 7, unless the server changed it)", required=False,
             min_value=1, max_value=3650,
         ),
     ):
         await interaction.response.defer()
-        days = days or _TOP_DAYS
-        response, history_r = await asyncio.gather(
-            self.tautulli.get_home_stats(params={
-                "stats_type": "duration", "stat_id": "top_users", "stats_count": str(_RANKED + 10),
-                "time_range": days,
-            }),
+        role_days = _role_days()
+        days = days or role_days
+        ranked, history_r = await asyncio.gather(
+            self._ranking(days),
             self.tautulli.get_history({"length": 1}),  # carries the server's all-time watch total
         )
-        rows = self._rows(response)
-        if rows is None:
+        if ranked is None:
             await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
             return
-        ignored = ignored_usernames()
-        ranked = [row for row in rows if plex_username(row) not in ignored][:_RANKED]
         if not ranked:
             await empty_state(f"Nobody's watched anything in the last {plural(days, 'day')}.").send(interaction)
             return
@@ -542,28 +545,62 @@ class PlexStats(commands.Cog):
             embed.set_thumbnail(url=avatar)
         await Reply([embed]).send(interaction)
         # Roles follow the server's standard ranking, not whatever window someone asked for.
-        if interaction.guild and days == _TOP_DAYS:
+        if interaction.guild and days == role_days:
             await self._assign_top_roles(interaction.guild, ranked[:3])
 
+    async def _ranking(self, days: int) -> Optional[list]:
+        """The top watchers by watch time, ignored users left out; None when Tautulli failed."""
+        response = await self.tautulli.get_home_stats(params={
+            "stats_type": "duration", "stat_id": "top_users", "stats_count": str(_RANKED + 10),
+            "time_range": days,
+        })
+        rows = self._rows(response)
+        if rows is None:
+            return None
+        ignored = ignored_usernames()
+        return [row for row in rows if plex_username(row) not in ignored][:_RANKED]
+
+    @tasks.loop(hours=24)
+    async def move_top_roles(self):
+        """Move the top-watcher roles daily, so they don't wait for someone to run /plex top."""
+        try:
+            if not any(top_role_ids()):
+                return
+            ranked = await self._ranking(_role_days())
+            if ranked is None:
+                logger.warning("Couldn't reach Tautulli to move the top-watcher roles; trying again tomorrow.")
+                return
+            for guild in self.bot.guilds:
+                await self._assign_top_roles(guild, ranked[:3])
+        except Exception:
+            logger.exception("Couldn't move the top-watcher roles")
+
+    @move_top_roles.before_loop  # type: ignore[attr-defined]
+    async def _before_move_top_roles(self):
+        await self.bot.wait_until_ready()
+
     async def _assign_top_roles(self, guild: nextcord.Guild, top_rows: list) -> None:
-        """Give the top three their roles (discord.top_role_id, second_role_id, third_role_id)."""
-        role_ids = [config.get("discord", key) for key in ("top_role_id", "second_role_id", "third_role_id")]
-        roles = [guild.get_role(to_int(role_id)) for role_id in role_ids if role_id]
-        if len(roles) != 3 or not all(roles):
-            logger.debug("Top roles not fully configured; skipping role assignment.")
-            return
-        if not all(guild.me.top_role > role for role in roles):
-            logger.warning("Bot role hierarchy too low to manage top user roles.")
+        """Give the top three their roles (/plexadmin roles). A place without a role, or with one above the
+        bot's own, is skipped."""
+        roles = [guild.get_role(role_id) if role_id else None for role_id in top_role_ids()]
+        out_of_reach = {role for role in roles if role and not guild.me.top_role > role}
+        if out_of_reach:
+            logger.warning("Bot role hierarchy too low to manage top user roles: "
+                           f"{', '.join(sorted(role.name for role in out_of_reach))}; skipping their places.")
+        roles = [None if role in out_of_reach else role for role in roles]
+        managed = list(dict.fromkeys(role for role in roles if role))  # one role may serve several places
+        if not managed:
+            logger.debug("No top roles the bot can hand out; skipping role assignment.")
             return
         winners = {}
-        for rank, row in enumerate(top_rows, 1):
+        for row, role in zip(top_rows, roles):
             mapping = UserMappings.get_mapping_by_plex_username(plex_username(row))
-            if mapping and mapping.get("discord_id"):
-                winners[to_int(mapping["discord_id"])] = roles[rank - 1]
-        holders = {member for role in roles for member in role.members}
+            if role and mapping and mapping.get("discord_id"):
+                winners[to_int(mapping["discord_id"])] = role
+        holders = {member for role in managed for member in role.members}
         for member in holders - {guild.get_member(uid) for uid in winners}:
             try:
-                await member.remove_roles(*roles, reason="No longer a top user.")
+                await member.remove_roles(*managed, reason="No longer a top user.")
             except nextcord.HTTPException as e:
                 logger.error(f"Failed to remove top roles from {member.display_name}: {e}")
         for user_id, role in winners.items():
@@ -573,7 +610,7 @@ class PlexStats(commands.Cog):
             try:
                 if role not in member.roles:  # most runs change nothing; skip the API call
                     await member.add_roles(role, reason="Top Plex user.")
-                others = [r for r in roles if r != role and r in member.roles]
+                others = [r for r in managed if r != role and r in member.roles]
                 if others:
                     await member.remove_roles(*others, reason="Clearing other top roles.")
             except nextcord.HTTPException as e:

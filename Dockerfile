@@ -15,7 +15,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Non-root user. /data is the only place the bot writes (map.json, cache/, plexbot.log),
+# Non-root user. /data is the only place the bot writes (map.json, top_roles.json, cache/, plexbot.log),
 # and a named volume mounted there inherits this ownership on first use. The home
 # directory gives matplotlib a writable config/font-cache dir.
 RUN groupadd --gid 1000 app \

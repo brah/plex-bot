@@ -139,7 +139,7 @@ Then type `/plex` in Discord.
 
 **More settings.** Every option in [Configuration](#configuration) goes under `environment:` as its `PLEXBOT_...` variable. To keep your token out of the Compose file, put the variables in their own file instead, starting from [`.env.example`](.env.example), and load it with `env_file: plexbot.env` under the bot's service.
 
-**Your data.** The bot keeps its user links (`map.json`), media cache and `plexbot.log` in `/data`, and the `plexbot-data` volume keeps them across updates. To use a folder instead, such as `./plexbot:/data`, create it first and hand it to user 1000, which the bot runs as: `mkdir -p plexbot && sudo chown 1000:1000 plexbot`. A folder Docker creates for you belongs to root, and the bot stops with a `PermissionError`.
+**Your data.** The bot keeps its user links (`map.json`), top-watcher roles (`top_roles.json`), media cache and `plexbot.log` in `/data`, and the `plexbot-data` volume keeps them across updates. To use a folder instead, such as `./plexbot:/data`, create it first and hand it to user 1000, which the bot runs as: `mkdir -p plexbot && sudo chown 1000:1000 plexbot`. A folder Docker creates for you belongs to root, and the bot stops with a `PermissionError`.
 
 **Moving from a Python install?** Copy your settings and user links into a folder, then mount it with `./plexbot:/data`:
 
@@ -203,6 +203,7 @@ Set options as environment variables or in `config.json`, starting from [`.env.e
 | `discord.top_role_id` | `PLEXBOT_DISCORD_TOP_ROLE_ID` | Role for the top watcher |
 | `discord.second_role_id` | `PLEXBOT_DISCORD_SECOND_ROLE_ID` | Role for the second |
 | `discord.third_role_id` | `PLEXBOT_DISCORD_THIRD_ROLE_ID` | Role for the third |
+| `discord.top_role_days` | `PLEXBOT_DISCORD_TOP_ROLE_DAYS` | Days of watch time that decide the roles, and `/plex top`'s default. 7 unless set |
 | `discord.stream_manager_ids` | `PLEXBOT_DISCORD_STREAM_MANAGER_IDS` | Users or roles who may stop streams |
 | `discord.show_recent_viewers` | `PLEXBOT_DISCORD_SHOW_RECENT_VIEWERS` | Show the last few viewers when nobody's watching (public, so off by default) |
 | `qbittorrent.ip`, `port` | `PLEXBOT_QBITTORRENT_IP`, `PLEXBOT_QBITTORRENT_PORT` | qBittorrent Web UI address, for `/plex downloading` |
@@ -225,9 +226,9 @@ Appearance lives in `ui` (embed and chart colour), `charts` (size and `dpi`) and
 
 ### Top-watcher roles
 
-The bot can give your three biggest watchers a role each, such as Plex King, Plex Two and Plex Three. Create the roles, then set their IDs as `discord.top_role_id`, `second_role_id` and `third_role_id` (with Developer Mode on under **User Settings → Advanced**, right-click a role and choose **Copy Role ID**).
+The bot can give your three biggest watchers a role each, such as Plex King, Plex Two and Plex Three, or just one or two of those places. Create the roles, then pick them with `/plexadmin roles`; with no options it shows the current ones. You can also set their IDs as `discord.top_role_id`, `second_role_id` and `third_role_id` (with Developer Mode on under **User Settings → Advanced**, right-click a role and choose **Copy Role ID**), but once you use `/plexadmin roles`, its choice wins.
 
-Discord only lets a bot give out roles that sit below its own highest role. Usually that's the role named after the bot, which Discord created when you invited it. In **Server Settings → Roles**, drag the bot's role above all three:
+Discord only lets a bot give out roles that sit below its own highest role. Usually that's the role named after the bot, which Discord created when you invited it. In **Server Settings → Roles**, drag the bot's role above them:
 
 ```text
 plex-bot      ← the bot's role
@@ -237,7 +238,7 @@ Plex Three
 ...your other roles
 ```
 
-Only the bot has its role, so putting it at the top changes nothing for anyone else. The three roles still sit above all your other roles, so their colours still show on the winners' names. The roles move to the new top three whenever someone runs `/plex top` for the default 7 days.
+Only the bot has its role, so putting it at the top changes nothing for anyone else. The three roles still sit above all your other roles, so their colours still show on the winners' names. The roles go to whoever watched most in the last 7 days, or `discord.top_role_days`. They move once a day, and whenever someone runs `/plex top` without `days`.
 
 ## Commands
 
@@ -261,6 +262,7 @@ Everything is under `/plex`, plus `/plexadmin` for admins.
 | `/plex downloading` | qBittorrent progress |
 | `/plex help` | What the bot can do |
 | `/plexadmin users`, `link`, `unlink`, `ignore` | Link Plex users to Discord members, or hide them from stats |
+| `/plexadmin roles` | Pick the roles `/plex top` hands out |
 | `/plexadmin cache`, `logs` | The media cache and recent logs |
 
 Linking matters: names, avatars, roles and `/plex recommend` need it.
@@ -270,7 +272,7 @@ Linking matters: names, avatars, roles and `/plex recommend` need it.
 - **`PrivilegedIntentsRequired`**: turn on **Server Members Intent**.
 - **No slash commands**: set `server_id`, and check the invite included `applications.commands`.
 - **"Couldn't reach Tautulli"**: check `tautulli.ip` and the key.
-- **No roles handed out**: set all three role IDs, link the winners to their Discord accounts with `/plexadmin link`, and check the bot's role sits above all three in **Server Settings → Roles**. When it doesn't, the log says `Bot role hierarchy too low to manage top user roles`.
+- **No roles handed out**: pick the roles with `/plexadmin roles`, link the winners to their Discord accounts with `/plexadmin link`, and check the bot's role sits above them in **Server Settings → Roles**. When it doesn't, the log says `Bot role hierarchy too low to manage top user roles`.
 - **`PermissionError: [Errno 13] Permission denied: '/data/plexbot.log'`**: the folder mounted at `/data` isn't writable by user 1000, which the bot runs as. Run `sudo chown -R 1000:1000` on that folder.
 - **No TV sizes on `/plex status`**: run **Calculate Total File Sizes** on the library in Tautulli.
 - **A title is missing from suggestions or `/plex random`**: press **Refresh now** under `/plexadmin cache`, then run **Calculate Total File Sizes** in Tautulli to get TV sizes back.

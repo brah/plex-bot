@@ -180,6 +180,7 @@ def setup_default_config():
     discord.add("top_role_id", 0, "Role ID for top Plex user")
     discord.add("second_role_id", 0, "Role ID for second Plex user")
     discord.add("third_role_id", 0, "Role ID for third Plex user")
+    discord.add("top_role_days", 7, "Days of watch time that decide the top-watcher roles, and /plex top's default")
     discord.add(
         "stream_manager_ids",
         [],

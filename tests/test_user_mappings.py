@@ -133,3 +133,15 @@ def test_os_replace_is_used_normally(map_file, monkeypatch):
     monkeypatch.setattr(utilities.os, "replace", lambda src, dst: (calls.append(dst), real(src, dst)))
     UserMappings.link("alice", 11)
     assert calls == [map_file]
+
+
+def test_top_roles_come_from_config_until_saved_then_from_the_file(tmp_path, monkeypatch):
+    path = tmp_path / "top_roles.json"
+    monkeypatch.setattr(utilities, "_TOP_ROLES_FILE", str(path))
+    config_ids = {"top_role_id": 1, "second_role_id": 0, "third_role_id": 3}
+    monkeypatch.setattr(utilities.config, "get", lambda section, key: config_ids[key])
+    assert utilities.top_role_ids() == [1, 0, 3]
+    utilities.save_top_role_ids([7, 0, 0])
+    assert utilities.top_role_ids() == [7, 0, 0]
+    path.write_text("[oops", encoding="utf-8")
+    assert utilities.top_role_ids() == [1, 0, 3]  # unreadable: back to config

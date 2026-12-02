@@ -15,7 +15,7 @@ services:
       # Container timezone (the bot also reads Tautulli's own TZ for display).
       TZ: ${TZ:-UTC}
     volumes:
-      # The bot's state: map.json (user links), the media cache and plexbot.log.
+      # The bot's state: map.json (user links), top_roles.json, the media cache and plexbot.log.
       - plexbot-data:/data
       # Prefer a config file to .env? Uncomment; environment variables still win.
       # - ./config.json:/data/config.json:ro

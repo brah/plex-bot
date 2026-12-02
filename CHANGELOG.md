@@ -5,6 +5,13 @@ What changed in each release, newest first. Releases are also on
 
 ## Unreleased
 
+### New features
+
+- `/plexadmin roles` picks the top-watcher roles in Discord, instead of their IDs in your settings.
+- Top-watcher roles can go to just one or two of the top three places; before, none were handed out unless all three were set.
+- Top-watcher roles move to the new top three once a day, without anyone running `/plex top`.
+- `discord.top_role_days` sets how many days of watching decide the top-watcher roles, and `/plex top`'s default (7).
+
 ## 1.6.2 - 2026-11-24
 
 ### Security
