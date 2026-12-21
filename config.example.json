@@ -20,7 +20,7 @@
         "show_recent_viewers": false
     },
     "qbittorrent": {
-        "ip": "localhost",
+        "ip": "",
         "port": "8080",
         "username": "",
         "password": ""

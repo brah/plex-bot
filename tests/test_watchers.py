@@ -1,8 +1,9 @@
-"""Unit tests for /plex watchers stream management, slash command paths and hints, and terminate_session."""
+"""Unit tests for /plex watchers stream management, slash command paths and terminate_session."""
 
 import asyncio
 import logging
 from types import SimpleNamespace
+from typing import ClassVar
 
 import aiohttp
 import nextcord
@@ -91,8 +92,8 @@ class TestAdminCheck:
         assert admin_check(self._interaction("plexadmin")) is False
 
     def test_refusal_is_answered_privately(self, monkeypatch, configured):
-        from plexbot.ui import embeds
         from plexbot.errors import ErrorHandler
+        from plexbot.ui import embeds
 
         monkeypatch.setattr(embeds, "mascot", lambda slot: None)
         sent = []
@@ -114,8 +115,17 @@ class TestAdminCheck:
         assert "`/plexadmin logs`" in sent[0][0]
 
 
-SESSION_A = {"session_id": "abc", "friendly_name": "Alice", "full_title": "The Matrix", "username": "alice"}
-SESSION_B = {"session_id": "def", "friendly_name": "Bob", "full_title": "Severance - Hello, Ms. Cobel"}
+SESSION_A = {
+    "session_id": "abc",
+    "friendly_name": "Alice",
+    "full_title": "The Matrix",
+    "username": "alice",
+}
+SESSION_B = {
+    "session_id": "def",
+    "friendly_name": "Bob",
+    "full_title": "Severance - Hello, Ms. Cobel",
+}
 
 
 class TestSessionLabel:
@@ -148,7 +158,10 @@ class TestSessionChoices:
         assert len(choices) == 2
 
     def test_capped_at_25(self):
-        sessions = [{"session_id": str(i), "friendly_name": f"U{i}", "full_title": "T"} for i in range(40)]
+        sessions = [
+            {"session_id": str(i), "friendly_name": f"U{i}", "full_title": "T"}
+            for i in range(40)
+        ]
         assert len(_session_choices(sessions, "")) == 25
 
     def test_skips_sessions_without_id(self):
@@ -156,7 +169,13 @@ class TestSessionChoices:
 
 
 class TestSlashEquivalent:
-    paths = ["/plex status", "/plex watchers", "/plex chart hours", "/plex chart days", "/plexadmin logs"]
+    paths: ClassVar[list[str]] = [
+        "/plex status",
+        "/plex watchers",
+        "/plex chart hours",
+        "/plex chart days",
+        "/plexadmin logs",
+    ]
 
     def test_same_name(self):
         assert slash_equivalent("status", self.paths) == "/plex status"
@@ -171,7 +190,7 @@ class TestSlashEquivalent:
         assert slash_equivalent("killstream", self.paths) == "/plex watchers"
 
     def test_cache_commands_point_at_plexadmin_cache(self):
-        paths = self.paths + ["/plexadmin cache"]
+        paths = [*self.paths, "/plexadmin cache"]
         for old in ("refresh_cache", "force_refresh_cache", "check_media_cache"):
             assert slash_equivalent(old, paths) == "/plexadmin cache"
 
@@ -435,3 +454,11 @@ def test_the_plaintext_warning_skips_a_docker_network(caplog):
     assert caplog.records == []
     Tautulli(api_key="k", tautulli_ip="tautulli.example.com")
     assert "plaintext" in caplog.records[0].getMessage()
+
+
+def test_api_call_does_not_mutate_caller_params():
+    client = Tautulli(api_key="secret_key", tautulli_ip="tautulli:8181")
+    client.session = _Session([_Answer()])
+    caller_params = {"section_id": 1}
+    asyncio.run(client.api_call("get_library_media_info", caller_params))
+    assert caller_params == {"section_id": 1}

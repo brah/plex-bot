@@ -3,9 +3,9 @@
 import asyncio
 from types import SimpleNamespace
 
-from plexbot import utilities
-
 from fakes import FakeTautulli, build_bot, patch_images
+
+from plexbot import utilities
 from plexbot.cogs.server_commands import WatchersView, last_viewers
 from plexbot.ui.cards import recent_viewer_entry, recent_viewer_line
 
@@ -24,9 +24,11 @@ def test_line_for_a_finished_movie():
 
 
 def test_line_for_an_unfinished_episode_escapes_markdown():
-    assert recent_viewer_line(EPISODE) == (
-        "📺 **\\_Bob\\_** · Severance · S01E02 · Hello, Ms. Cobel · stopped at 45% · on iOS · <t:1759995000:R>"
+    expected = (
+        "📺 **\\_Bob\\_** · Severance · S01E02 · Hello, Ms. Cobel · "
+        "stopped at 45% · on iOS · <t:1759995000:R>"
     )
+    assert recent_viewer_line(EPISODE) == expected
 
 
 def test_line_with_missing_details():
@@ -44,6 +46,9 @@ def test_entry_puts_who_and_when_first_and_the_rest_in_subtext():
 def test_last_viewers_keeps_each_viewers_latest_play_and_skips_ignored():
     rows = [MOVIE, IGNORED, OLDER_ALICE, EPISODE]
     assert last_viewers(rows, {"mallory"}) == [MOVIE, EPISODE]
+    # Also skips ignored users when Tautulli sends "username" + capitalised "friendly_name".
+    username_only = {"username": "mallory", "friendly_name": "Mallory", "title": "Heat"}
+    assert last_viewers([username_only, MOVIE], {"mallory"}) == [MOVIE]
     many = [dict(MOVIE, user=f"u{i}") for i in range(8)]
     assert len(last_viewers(many, set())) == 3
 
@@ -70,9 +75,11 @@ def _render(monkeypatch, *, enabled, history=None, reachable=True):
 def test_nobody_watching_lists_last_viewers_when_enabled(monkeypatch):
     reply, tautulli = _render(monkeypatch, enabled=True)
     description = reply.embeds[0].description
-    assert description.startswith((
-        "Nobody's watching right now.\n\n**Last seen**\n🎬 **Alice** · <t:1760008000:R>\n-# The Matrix (1999) · on Roku"
-    ))
+    prefix = (
+        "Nobody's watching right now.\n\n**Last seen**\n"
+        "🎬 **Alice** · <t:1760008000:R>\n-# The Matrix (1999) · on Roku"
+    )
+    assert description.startswith(prefix)
     assert "Bob" in description
     assert "Mallory" not in description
     assert description.endswith("-# Hit Refresh to check again.")
@@ -80,8 +87,11 @@ def test_nobody_watching_lists_last_viewers_when_enabled(monkeypatch):
 
 
 def test_last_seen_mentions_linked_viewers(monkeypatch):
-    monkeypatch.setattr(utilities, "mapped_discord_user",
-                        lambda bot, username: SimpleNamespace(mention="<@42>") if username == "alice" else None)
+    monkeypatch.setattr(
+        utilities,
+        "mapped_discord_user",
+        lambda bot, username: SimpleNamespace(mention="<@42>") if username == "alice" else None,
+    )
     reply, _ = _render(monkeypatch, enabled=True)
     description = reply.embeds[0].description
     assert "🎬 **<@42>** · <t:1760008000:R>" in description  # linked: their Discord @mention

@@ -5,28 +5,68 @@ import logging
 from datetime import datetime, timezone
 
 import pytest
+from fakes import (
+    MESSAGE_ID,
+    FakeTautulli,
+    Recorder,
+    build_bot,
+    component_payload,
+    settle,
+)
 
+from plexbot.cogs.server_commands import build_status_reply, version_line
+from plexbot.plex_status import Incident, PlexStatus, Service
+from plexbot.size_comparisons import size_comparison, size_comparisons
 from plexbot.ui import embeds
-from fakes import FakeTautulli, Recorder, build_bot, component_payload, settle, MESSAGE_ID
-from plexbot.cogs.server_commands import build_status_reply, library_totals, size_comparison, size_comparisons, version_line
-from plexbot.plex_status import PlexStatus, Service, Incident
 from plexbot.ui.images import Attachment
 from plexbot.ui.theme import Colour, Emoji
+from plexbot.utilities import library_totals
 
 NOW = datetime(2026, 10, 14, tzinfo=timezone.utc)
-SERVER = {"pms_name": "Home", "pms_version": "1.41.0.1234-abcdef12", "pms_platform": "Linux",
-          "pms_plexpass": 1, "pms_identifier": "srv1", "pms_ip": "10.0.0.2"}
+SERVER = {
+    "pms_name": "Home",
+    "pms_version": "1.41.0.1234-abcdef12",
+    "pms_platform": "Linux",
+    "pms_plexpass": 1,
+    "pms_identifier": "srv1",
+    "pms_ip": "10.0.0.2",
+}
 LIBRARIES = [
-    {"section_id": "1", "section_type": "movie", "count": "1234", "parent_count": "", "child_count": ""},
-    {"section_id": "2", "section_type": "movie", "count": "10", "parent_count": None, "child_count": None},
-    {"section_id": "3", "section_type": "show", "count": "62", "parent_count": "240", "child_count": "3745"},
-    {"section_id": "4", "section_type": "artist", "count": "300", "parent_count": "900", "child_count": "4500"},
+    {
+        "section_id": "1",
+        "section_type": "movie",
+        "count": "1234",
+        "parent_count": "",
+        "child_count": "",
+    },
+    {
+        "section_id": "2",
+        "section_type": "movie",
+        "count": "10",
+        "parent_count": None,
+        "child_count": None,
+    },
+    {
+        "section_id": "3",
+        "section_type": "show",
+        "count": "62",
+        "parent_count": "240",
+        "child_count": "3745",
+    },
+    {
+        "section_id": "4",
+        "section_type": "artist",
+        "count": "300",
+        "parent_count": "900",
+        "child_count": "4500",
+    },
     {"section_id": "5", "section_type": "photo", "count": "50"},
 ]
 RELEASED = 1_759_000_000
 UP_TO_DATE = {"update_available": False, "version": "1.41.0.1234-abcdef12", "release_date": RELEASED}
-HEALTHY = PlexStatus("none", "All Systems Operational",
-                     [Service(f"Service {i}", "operational") for i in range(4)])
+HEALTHY = PlexStatus(
+    "none", "All Systems Operational", [Service(f"Service {i}", "operational") for i in range(4)]
+)
 TB = 1_000_000_000_000
 
 
@@ -39,17 +79,31 @@ def _fields(reply):
 
 
 def test_library_totals():
-    assert library_totals(LIBRARIES) == {"movies": 1244, "shows": 62, "episodes": 3745,
-                                         "artists": 300, "tracks": 4500}
-    assert library_totals([]) == {"movies": 0, "shows": 0, "episodes": 0, "artists": 0, "tracks": 0}
+    assert library_totals(LIBRARIES) == {
+        "movies": 1244,
+        "shows": 62,
+        "episodes": 3745,
+        "artists": 300,
+        "tracks": 4500,
+    }
+    assert library_totals([]) == {
+        "movies": 0,
+        "shows": 0,
+        "episodes": 0,
+        "artists": 0,
+        "tracks": 0,
+    }
 
 
 def test_healthy_status(monkeypatch):
-    monkeypatch.setattr(embeds, "mascot", lambda slot: Attachment(f"{slot}.png", b"x"))
     import plexbot.cogs.server_commands as server_commands
+
+    monkeypatch.setattr(embeds, "mascot", lambda slot: Attachment(f"{slot}.png", b"x"))
     monkeypatch.setattr(server_commands, "mascot", lambda slot: Attachment(f"{slot}.png", b"x"))
     activity = {"stream_count": "2", "total_bandwidth": "20000"}
-    reply = build_status_reply(SERVER, LIBRARIES, activity, UP_TO_DATE, HEALTHY, now=NOW, pick=first)
+    reply = build_status_reply(
+        SERVER, LIBRARIES, activity, UP_TO_DATE, HEALTHY, now=NOW, pick=first
+    )
     embed = reply.embeds[0]
     assert embed.title == "Home"
     assert embed.colour.value == Colour.PLAYING
@@ -71,17 +125,25 @@ def test_healthy_status(monkeypatch):
 
 def test_incident_update_and_missing_parts(monkeypatch):
     import plexbot.cogs.server_commands as server_commands
+
     monkeypatch.setattr(server_commands, "mascot", lambda slot: None)
-    incident = PlexStatus("minor", "Partial outage",
-                          [Service("Plex Web", "partial_outage"), Service("Relay", "operational")],
-                          [Incident("Plex Web is slow", "https://status.plex.tv/incidents/1", NOW)])
+    incident = PlexStatus(
+        "minor",
+        "Partial outage",
+        [Service("Plex Web", "partial_outage"), Service("Relay", "operational")],
+        [Incident("Plex Web is slow", "https://status.plex.tv/incidents/1", NOW)],
+    )
     update = {"update_available": 1, "version": "1.42.0.2000-0123abcd", "release_date": RELEASED}
-    reply = build_status_reply(dict(SERVER, pms_plexpass=0), [], None, update, incident, now=NOW, pick=first)
+    reply = build_status_reply(
+        dict(SERVER, pms_plexpass=0), [], None, update, incident, now=NOW, pick=first
+    )
     embed = reply.embeds[0]
     fields = _fields(reply)
     assert embed.colour.value == Colour.WARNING
     assert "Plex Pass" not in embed.description
-    assert embed.description.endswith(f"⬆️ Update available: 1.42.0.2000 · released <t:{RELEASED}:R>")
+    assert embed.description.endswith(
+        f"⬆️ Update available: 1.42.0.2000 · released <t:{RELEASED}:R>"
+    )
     assert "Library" not in fields
     assert fields["Activity"] == "Unavailable"
     services = fields["Plex services"].split("\n")
@@ -94,8 +156,11 @@ def test_incident_update_and_missing_parts(monkeypatch):
 
 def test_nobody_watching_and_unknown_service(monkeypatch):
     import plexbot.cogs.server_commands as server_commands
+
     monkeypatch.setattr(server_commands, "mascot", lambda slot: None)
-    reply = build_status_reply(SERVER, LIBRARIES, {"stream_count": 0}, None, None, now=NOW, pick=first)
+    reply = build_status_reply(
+        SERVER, LIBRARIES, {"stream_count": 0}, None, None, now=NOW, pick=first
+    )
     fields = _fields(reply)
     assert fields["Activity"] == "Nobody's watching"
     assert fields["Plex services"] == "Status unavailable"
@@ -105,31 +170,41 @@ def test_nobody_watching_and_unknown_service(monkeypatch):
 
 def test_version_line_uses_the_plex_emoji(monkeypatch):
     import plexbot.cogs.server_commands as server_commands
+
     monkeypatch.setattr(server_commands, "mascot", lambda slot: None)
     monkeypatch.setattr(Emoji, "PLEX", "<:plex:7>")
     reply = build_status_reply(SERVER, LIBRARIES, None, None, None, now=NOW, pick=first)
     assert reply.embeds[0].description.startswith("<:plex:7> 1.41.0.1234 on Linux")
 
 
-@pytest.mark.parametrize("update, expected", [
-    (UP_TO_DATE, f"✅ Up to date · released <t:{RELEASED}:D>"),
-    # A beta server can be newer than the channel Tautulli checks: up to date, but that's not its date.
-    ({"update_available": False, "version": "1.40.9.1000-aaaa", "release_date": RELEASED}, "✅ Up to date"),
-    ({"update_available": "true", "version": "1.42.0.1-bb"}, "⬆️ Update available: 1.42.0.1"),
-    ({}, None),
-    (None, None),
-])
+@pytest.mark.parametrize(
+    "update, expected",
+    [
+        (UP_TO_DATE, f"✅ Up to date · released <t:{RELEASED}:D>"),
+        # A beta server can be newer than the channel Tautulli checks: up to date, without its date.
+        (
+            {"update_available": False, "version": "1.40.9.1000-aaaa", "release_date": RELEASED},
+            "✅ Up to date",
+        ),
+        ({"update_available": "true", "version": "1.42.0.1-bb"}, "⬆️ Update available: 1.42.0.1"),
+        ({}, None),
+        (None, None),
+    ],
+)
 def test_version_line(update, expected):
     assert version_line("1.41.0.1234-abcdef12", update) == expected
 
 
 def test_library_sizes_and_size_line(monkeypatch):
     import plexbot.cogs.server_commands as server_commands
+
     monkeypatch.setattr(server_commands, "mascot", lambda slot: None)
     sizes = {"movie": 8 * TB, "artist": TB // 10}
-    reply = build_status_reply(SERVER, LIBRARIES, None, None, None, now=NOW, sizes=sizes, pick=first)
+    reply = build_status_reply(
+        SERVER, LIBRARIES, None, None, None, now=NOW, sizes=sizes, pick=first
+    )
     library = _fields(reply)["Library"].split("\n")
-    assert library[0] == "\U0001F3AC 1,244 movies · 8.0 TB"
+    assert library[0] == "\U0001f3ac 1,244 movies · 8.0 TB"
     assert "TB" not in library[1]
     assert "GB" not in library[1]  # TV size unknown: not shown
     assert library[2].endswith("4,500 tracks · 100 GB")
@@ -167,9 +242,11 @@ def test_size_comparisons_scale_with_the_library():
     # Fewer than two discs or phones reads badly ("about 1 Blu-rays"), so those lines are dropped.
     assert not any("DVD" in line or "Blu-ray" in line or "phones" in line for line in small)
     huge = size_comparisons(45 * TB)
-    assert huge[0] == "about 30.5 million floppy disks, stacked 101 km high, past the edge of space"
+    assert (
+        huge[0]
+        == "about 30.5 million floppy disks, stacked 101 km high, past the edge of space"
+    )
     assert "203.8 years of non-stop downloading on a 56k dial-up modem" in huge
-
 
 
 class SizeTautulli:
@@ -181,7 +258,12 @@ class SizeTautulli:
         self.calls.append(section_id)
         if section_id in self.slow:
             await asyncio.sleep(10)
-        return {"response": {"result": "success", "data": {"total_file_size": self.sizes.get(section_id, 0)}}}
+        return {
+            "response": {
+                "result": "success",
+                "data": {"total_file_size": self.sizes.get(section_id, 0)},
+            }
+        }
 
 
 def test_cog_library_sizes_are_cached_and_skip_slow_libraries(monkeypatch):
@@ -203,7 +285,7 @@ def test_cog_library_sizes_are_cached_and_skip_slow_libraries(monkeypatch):
     assert sorted(calls) == ["1", "2", "3", "4"]  # photo libraries aren't sized
     assert first_sizes == {"movie": 6 * TB}  # TV reports 0 (not calculated); music timed out
     assert second_sizes == first_sizes
-    assert sorted(cog.tautulli.calls[4:]) == ["3", "4"]  # TV with no size yet, and the one that timed out
+    assert sorted(cog.tautulli.calls[4:]) == ["3", "4"]  # TV with no size, and the one that timed out
 
 
 def _click_services(monkeypatch, latest):
@@ -229,13 +311,15 @@ def _click_services(monkeypatch, latest):
 
 
 def test_services_button_opens_the_full_list_privately(monkeypatch):
-    latest = PlexStatus("none", "All Systems Operational", [Service("Relay service", "degraded_performance")])
+    latest = PlexStatus(
+        "none", "All Systems Operational", [Service("Relay service", "degraded_performance")]
+    )
     recorder = _click_services(monkeypatch, latest)
     assert recorder.kinds() == ["defer", "followup"]
     assert recorder.calls[0][1] == {"ephemeral": True, "with_message": True}
     sent = recorder.last("followup")
     assert sent["ephemeral"] is True
-    assert sent["embeds"][0].description == "🟡 Relay service · degraded"  # fetched fresh on click
+    assert sent["embeds"][0].description == "🟡 Relay service · degraded"
 
 
 def test_services_button_falls_back_to_the_card_snapshot(monkeypatch):
@@ -249,7 +333,7 @@ def test_presence_counts_every_stream_and_their_total_bandwidth(monkeypatch):
     shown = []
 
     async def run():
-        tautulli = FakeTautulli([MOVIE_PLAYING, EPISODE_PAUSED])  # one stream at home, one remote
+        tautulli = FakeTautulli([MOVIE_PLAYING, EPISODE_PAUSED])
         bot, cog = build_bot(tautulli)
 
         async def change_presence(activity=None, **kwargs):
@@ -281,14 +365,14 @@ def test_presence_checks_tautulli_less_often_while_nothing_plays(monkeypatch):
 
         monkeypatch.setattr(bot, "change_presence", change_presence)
         tautulli.get_activity = get_activity
-        for _ in range(4):  # stream stats, help hint, stream stats within ten minutes, help hint
+        for _ in range(4):
             await cog.status_task.coro(cog)
         cog._next_check = 0  # ten minutes on
         await cog.status_task.coro(cog)
 
     asyncio.run(run())
     assert shown == ["0 streams at 0.0 Mbps", "/plex help"] * 2 + ["0 streams at 0.0 Mbps"]
-    assert calls == [0, 4]  # the first tick and the one after ten minutes; never for the help hint
+    assert calls == [0, 4]
 
 
 def test_presence_logs_an_activity_outage_once_and_its_end(monkeypatch, caplog):
@@ -301,29 +385,46 @@ def test_presence_logs_an_activity_outage_once_and_its_end(monkeypatch, caplog):
 
         monkeypatch.setattr(bot, "change_presence", change_presence)
         tautulli.reachable = False
-        for _ in range(3):  # three ticks of outage
+        for _ in range(3):
             await cog.status_task.coro(cog)
         tautulli.reachable = True
         await cog.status_task.coro(cog)
 
     caplog.set_level(logging.INFO, logger="plexbot.server_commands")
     asyncio.run(run())
-    levels = [r.levelname for r in caplog.records if r.name == "plexbot.server_commands" and "activity" in r.getMessage()]
+    levels = [
+        r.levelname
+        for r in caplog.records
+        if r.name == "plexbot.server_commands" and "activity" in r.getMessage()
+    ]
     assert levels == ["ERROR", "INFO"]
 
 
 def test_footer_names_the_bot_version(monkeypatch):
     import plexbot.cogs.server_commands as server_commands
+
     monkeypatch.setattr(server_commands, "mascot", lambda slot: None)
-    reply = build_status_reply(SERVER, LIBRARIES, None, None, None, now=NOW, bot_version="1.2.0", pick=first)
-    assert reply.embeds[0].footer.text == "PlexBot 1.2.0"  # no sizes known, so no size line
+    reply = build_status_reply(
+        SERVER, LIBRARIES, None, None, None, now=NOW, bot_version="1.2.0", pick=first
+    )
+    assert reply.embeds[0].footer.text == "PlexBot 1.2.0"
 
 
 def test_footer_keeps_the_size_line_first(monkeypatch):
     import plexbot.cogs.server_commands as server_commands
+
     monkeypatch.setattr(server_commands, "mascot", lambda slot: None)
     sizes = {"movie": 8 * TB, "artist": TB // 10}
-    reply = build_status_reply(SERVER, LIBRARIES, None, None, None, now=NOW, sizes=sizes,
-                               bot_version="1.2.0", pick=first)
+    reply = build_status_reply(
+        SERVER,
+        LIBRARIES,
+        None,
+        None,
+        None,
+        now=NOW,
+        sizes=sizes,
+        bot_version="1.2.0",
+        pick=first,
+    )
     assert reply.embeds[0].footer.text.startswith("8.1 TB of media: about 5.5 million floppy disks")
     assert reply.embeds[0].footer.text.endswith(" · PlexBot 1.2.0")

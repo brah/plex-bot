@@ -15,7 +15,13 @@ What changed in each release, newest first. Releases are also on
 
 ### Bug fixes
 
+- `/plex watchers` no longer shows an ignored user under Last seen when nobody is watching.
+- `/plexadmin unlink` finds a Plex user in any letter case, or by their Plex or Discord name, like `/plexadmin link` and `/plexadmin ignore`.
 - `/plex movie` and `/plex tv` title suggestions list both copies when two editions share a title and year.
+
+### Changes
+
+- `/plex downloading` needs `qbittorrent.ip` (`PLEXBOT_QBITTORRENT_IP`) set; it is blank unless set instead of trying `localhost`.
 
 ## 1.6.2 - 2026-11-24
 

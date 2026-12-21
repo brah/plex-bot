@@ -2,9 +2,9 @@
 and /plexadmin cache."""
 
 import asyncio
+import contextlib
 import difflib
 import logging
-import os
 import random
 import time
 from typing import Optional
@@ -15,17 +15,37 @@ from nextcord.ext import commands
 from nextcord.utils import escape_markdown
 
 from plexbot.config import config
-from plexbot.errors import LoggedView
+from plexbot.errors import AutoSelect, LoggedView, reset_public_select
 from plexbot.media_cache import MediaCache
 from plexbot.media_details import MediaDetails, TautulliUnavailable
 from plexbot.slash_commands import plex, plexadmin
 from plexbot.tautulli_wrapper import Tautulli
 from plexbot.ui.cards import genre_label, item_choices, media_icon, session_title
-from plexbot.ui.embeds import ErrorKind, Reply, bot_token_handle, card, empty_state, error_state, service_down, set_thumbnail
-from plexbot.ui.format import file_size, join, plural, progress_bar, timestamp, to_int, truncate
+from plexbot.ui.embeds import (
+    ErrorKind,
+    Reply,
+    bot_token_handle,
+    card,
+    empty_state,
+    error_state,
+    service_down,
+    set_thumbnail,
+)
+from plexbot.ui.format import (
+    file_size,
+    fit_blocks,
+    format_duration,
+    join,
+    plural,
+    prefix_matches,
+    progress_bar,
+    timestamp,
+    to_int,
+    truncate,
+    unique_choices,
+)
 from plexbot.ui.images import STRIP_POSTERS, fetch_poster_strip, mascot, poster_key
 from plexbot.ui.theme import Colour, Limits, brand_colour
-from plexbot.utilities import format_duration
 
 logger = logging.getLogger("plexbot.media_commands")
 
@@ -34,20 +54,16 @@ logger = logging.getLogger("plexbot.media_commands")
 
 # Autocomplete values carry the chosen item's rating key; anything else is typed text.
 _KEY_PREFIX = "key:"
-_KINDS = {"movie": ("movie", "movie"), "tv": ("show", "TV show")}  # kind -> (section type, label)
+_KINDS = {"movie": ("movie", "movie"), "tv": ("show", "TV show")}
 
 
 def title_choices(items) -> dict:
     """Autocomplete choices ({shown name: value}) for media cache items."""
-    choices = {}
-    for item in items:
-        name = truncate(session_title(item), Limits.SELECT_LABEL)
-        choices.setdefault(name, f"{_KEY_PREFIX}{item['rating_key']}")
-    return choices
+    pairs = [(session_title(item), f"{_KEY_PREFIX}{item['rating_key']}") for item in items]
+    return unique_choices(pairs, limit=Limits.SELECT_OPTIONS, label_limit=Limits.SELECT_LABEL)
 
 
 # --- /plex recent ----------------------------------------------------------------
-
 
 
 def recent_line(entry: dict) -> str:
@@ -59,14 +75,11 @@ def recent_line(entry: dict) -> str:
 
 
 def recent_overview(entries, *, strip) -> nextcord.Embed:
-    lines, used = [], 0
-    for index, entry in enumerate(entries):
-        line = recent_line(entry)
-        if used + len(line) + 1 > Limits.DESCRIPTION - 40:
-            lines.append(f"…and {plural(len(entries) - index, 'more')}")
-            break
-        lines.append(line)
-        used += len(line) + 1
+    lines = fit_blocks(
+        [recent_line(entry) for entry in entries],
+        Limits.DESCRIPTION - 40,
+        lambda rest: f"…and {plural(rest, 'more')}",
+    )
     embed = card(title="Recently added", description="\n".join(lines), colour=brand_colour())
     if strip:
         embed.set_image(url=strip.url)
@@ -74,23 +87,16 @@ def recent_overview(entries, *, strip) -> nextcord.Embed:
     return embed
 
 
-class RecentDetailsSelect(nextcord.ui.StringSelect):
+class RecentDetailsSelect(AutoSelect):
     def __init__(self, choices: dict):
-        options = [
-            nextcord.SelectOption(label=label, value=key) for label, key in choices.items()
-        ]
-        # nextcord 3.2 StringSelect never generates a custom_id itself (see StreamDetailsSelect).
-        super().__init__(custom_id=os.urandom(16).hex(), placeholder="Details…", options=options)
+        options = [nextcord.SelectOption(label=label, value=key) for label, key in choices.items()]
+        super().__init__(placeholder="Details…", options=options)
 
     async def callback(self, interaction: nextcord.Interaction):
         view: RecentView = self.view
         view.message = interaction.message  # bot-token handle; the command's webhook expires
         await view.cog.details.send_private(interaction, self.values[0])
-        # Re-send the view so the same choice can be picked again.
-        try:
-            await interaction.message.edit(view=view)
-        except nextcord.HTTPException as e:
-            logger.warning(f"Could not reset the /plex recent dropdown: {e}")
+        await reset_public_select(interaction, view, "/plex recent")
 
 
 class RecentView(LoggedView):
@@ -105,6 +111,7 @@ class RecentView(LoggedView):
 
 
 # --- /plex random ----------------------------------------------------------------
+
 
 class RandomView(LoggedView):
     """Roll again on a public random pick; only the person who ran the command can re-roll."""
@@ -122,11 +129,14 @@ class RandomView(LoggedView):
             self._unseen = random.sample(self.pool, len(self.pool))
         return self._unseen.pop()
 
-    @nextcord.ui.button(label="Roll again", emoji="\U0001F3B2", style=nextcord.ButtonStyle.primary)
+    @nextcord.ui.button(
+        label="Roll again", emoji="\U0001f3b2", style=nextcord.ButtonStyle.primary
+    )
     async def roll_again(self, button: nextcord.ui.Button, interaction: nextcord.Interaction):
         if interaction.user.id != self.author_id:
             await error_state(
-                ErrorKind.PERMISSION, f"Only <@{self.author_id}> can re-roll this one.",
+                ErrorKind.PERMISSION,
+                f"Only <@{self.author_id}> can re-roll this one.",
                 hint="Run /plex random to roll your own.",
             ).send(interaction, ephemeral=True)
             return
@@ -154,7 +164,8 @@ def split_torrents(torrents) -> tuple:
         if torrent.state_enum.is_paused:
             continue
         no_speed = torrent.dlspeed == 0
-        if no_speed and (torrent.progress > 0.99 or (torrent.state == "stalledDL" and torrent.num_seeds == 0)):
+        is_stalled_dl = torrent.state == "stalledDL" and torrent.num_seeds == 0
+        if no_speed and (torrent.progress > 0.99 or is_stalled_dl):
             stalled.append(torrent)
         else:
             active.append(torrent)
@@ -182,7 +193,7 @@ def downloads_card(active, stalled, *, now: float) -> Reply:
         f"{len(stalled)} stalled" if stalled else None,
         f"updated {timestamp(now)}",
     ])
-    blocks = [header] + [torrent_block(t, now=now) for t in active[:_SHOWN_DOWNLOADS]]
+    blocks = [header, *(torrent_block(t, now=now) for t in active[:_SHOWN_DOWNLOADS])]
     if len(active) > _SHOWN_DOWNLOADS:
         blocks.append(f"…and {plural(len(active) - _SHOWN_DOWNLOADS, 'more download')}")
     if stalled:
@@ -190,11 +201,32 @@ def downloads_card(active, stalled, *, now: float) -> Reply:
         if len(stalled) > _SHOWN_STALLED:
             names.append(f"…and {len(stalled) - _SHOWN_STALLED} more")
         blocks.append("**Stalled**\n" + "\n".join(names))
-    embed = card(title="Downloading", description="\n\n".join(blocks),
-                 colour=Colour.PLAYING if active else Colour.WARNING)
+    embed = card(
+        title="Downloading",
+        description="\n\n".join(blocks),
+        colour=Colour.PLAYING if active else Colour.WARNING,
+    )
     art = mascot("mascot-downloading")
     set_thumbnail(embed, art)
     return Reply([embed], [art] if art else [])
+
+
+def _fetch_downloading_torrents(client):
+    """Fetch active/stalled torrents synchronously and always close the HTTP session."""
+    logged_in = False
+    try:
+        if client.username:
+            client.auth_log_in()
+            logged_in = True
+        return client.torrents.info.downloading()
+    finally:
+        if logged_in and callable(getattr(client, "auth_log_out", None)):
+            with contextlib.suppress(Exception):
+                client.auth_log_out()
+        session = getattr(client, "_session", None)
+        if session is not None and callable(getattr(session, "close", None)):
+            with contextlib.suppress(Exception):
+                session.close()
 
 
 class DownloadsView(LoggedView):
@@ -204,7 +236,9 @@ class DownloadsView(LoggedView):
         super().__init__(timeout=timeout)
         self.cog = cog
 
-    @nextcord.ui.button(label="Refresh", emoji="\U0001F504", style=nextcord.ButtonStyle.secondary)
+    @nextcord.ui.button(
+        label="Refresh", emoji="\U0001f504", style=nextcord.ButtonStyle.secondary
+    )
     async def refresh_button(self, button: nextcord.ui.Button, interaction: nextcord.Interaction):
         await interaction.response.defer()
         self.message = interaction.message
@@ -225,15 +259,19 @@ def cache_status(media_cache: MediaCache, note: Optional[str] = None) -> Reply:
     shows = sum(item.get("media_type") == "show" for item in items)
     updated = media_cache.last_updated
     lines = [
-        join([f"**{plural(len(items), 'item')}**", plural(movies, "movie"), plural(shows, "show")]),
+        join([
+            f"**{plural(len(items), 'item')}**",
+            plural(movies, "movie"),
+            plural(shows, "show"),
+        ]),
         join([
             f"Updated {timestamp(updated)}" if updated else "Never updated",
             f"new titles every {format_duration(media_cache.update_interval)}",
         ]),
         "-# Used by /plex random and the title suggestions on /plex movie and /plex tv. "
-        "Refresh now also has Tautulli re-read each movie and TV library from Plex, for titles it hadn't "
-        "listed, and re-reads genres and summaries. Run Calculate Total File Sizes in Tautulli afterwards: "
-        "the re-read clears TV sizes.",
+        "Refresh now also has Tautulli re-read each movie and TV library from Plex, for titles it "
+        "hadn't listed, and re-reads genres and summaries. Run Calculate Total File Sizes in "
+        "Tautulli afterwards: the re-read clears TV sizes.",
     ]
     if note:
         lines.append(note)
@@ -247,7 +285,9 @@ class CacheView(LoggedView):
         super().__init__(timeout=timeout)
         self.media_cache = media_cache
 
-    @nextcord.ui.button(label="Refresh now", emoji="\U0001F504", style=nextcord.ButtonStyle.primary)
+    @nextcord.ui.button(
+        label="Refresh now", emoji="\U0001f504", style=nextcord.ButtonStyle.primary
+    )
     async def refresh_now(self, button: nextcord.ui.Button, interaction: nextcord.Interaction):
         button.disabled = True
         busy = cache_status(self.media_cache, "⏳ Refreshing… this can take a few minutes.")
@@ -257,8 +297,11 @@ class CacheView(LoggedView):
         logger.info(f"{interaction.user} started a full media cache refresh")
         refreshed = await self.media_cache.refresh()
         button.disabled = False
-        note = (f"✅ Refreshed {timestamp(time.time())}." if refreshed
-                else "⚠️ The refresh failed, so nothing changed. `/plexadmin logs` says why.")
+        note = (
+            f"✅ Refreshed {timestamp(time.time())}."
+            if refreshed
+            else "⚠️ The refresh failed, so nothing changed. `/plexadmin logs` says why."
+        )
         done = cache_status(self.media_cache, note)
         done.view = self
         await done.edit(interaction)
@@ -277,9 +320,6 @@ class MediaCommands(commands.Cog):
         self.details = MediaDetails(bot, self.tautulli)
         logger.info("MediaCommands cog initialized.")
 
-    # Note: the Tautulli client is shared across all cogs and owned by the bot
-    # (PlexBot.close()). A cog must not close it on unload.
-
     # --- /plex movie and /plex tv ---------------------------------------------------
 
     async def _search_libraries(self, title: str, section_type: str) -> Optional[str]:
@@ -288,12 +328,18 @@ class MediaCommands(commands.Cog):
         if not Tautulli.check_response(libraries_r):
             raise TautulliUnavailable()
         libraries = [
-            lib for lib in Tautulli.get_response_data(libraries_r, []) if lib.get("section_type") == section_type
+            lib
+            for lib in Tautulli.get_response_data(libraries_r, [])
+            if lib.get("section_type") == section_type
         ]
-        responses = await asyncio.gather(*(
-            self.tautulli.get_library_media_info(section_id=lib["section_id"], search=title, length=10)
-            for lib in libraries
-        ))
+        responses = await asyncio.gather(
+            *(
+                self.tautulli.get_library_media_info(
+                    section_id=lib["section_id"], search=title, length=10
+                )
+                for lib in libraries
+            )
+        )
         wanted = title.lower()
         results = []
         for response in responses:
@@ -304,14 +350,19 @@ class MediaCommands(commands.Cog):
             return exact.get("rating_key")
         if not results:
             return None
-        best = max(results, key=lambda r: difflib.SequenceMatcher(None, (r.get("title") or "").lower(), wanted).ratio())
+        best = max(
+            results,
+            key=lambda r: difflib.SequenceMatcher(
+                None, (r.get("title") or "").lower(), wanted
+            ).ratio(),
+        )
         return best.get("rating_key")
 
     async def find_rating_key(self, query: str, kind: str) -> Optional[str]:
         if query.startswith(_KEY_PREFIX):
             # Only keys the suggestions could have offered: a typed key could reach any Plex item,
             # photos and home videos included.
-            key = query[len(_KEY_PREFIX):]
+            key = query[len(_KEY_PREFIX) :]
             return key if self.media_cache and key in self.media_cache.media_items else None
         section_type, _label = _KINDS[kind]
         key = await self._search_libraries(query, section_type)
@@ -327,14 +378,20 @@ class MediaCommands(commands.Cog):
             rating_key = await self.find_rating_key(query.strip(), kind)
             reply = await self.details.render(rating_key) if rating_key else None
         except TautulliUnavailable:
-            await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
+            await service_down("Tautulli").send(
+                interaction, ephemeral=True, replace_placeholder=True
+            )
             return
         if reply is None:
             if query.startswith(_KEY_PREFIX):
-                reply = error_state(ErrorKind.INPUT, f"That {label} isn't in the library anymore.")
-            else:
                 reply = error_state(
-                    ErrorKind.INPUT, f"No {label} matching **{escape_markdown(truncate(query, 80))}** in the library.",
+                    ErrorKind.INPUT, f"That {label} isn't in the library anymore."
+                )
+            else:
+                escaped = escape_markdown(truncate(query, 80))
+                reply = error_state(
+                    ErrorKind.INPUT,
+                    f"No {label} matching **{escaped}** in the library.",
                     hint="Pick one of the suggestions as you type the title.",
                 )
             await reply.send(interaction, ephemeral=True, replace_placeholder=True)
@@ -348,11 +405,15 @@ class MediaCommands(commands.Cog):
             return {}
         return title_choices(self.media_cache.suggest(typed, kind, limit=Limits.SELECT_OPTIONS))
 
-    @plex.subcommand(name="movie", description="Look up a movie in the library, with who's watched it")
+    @plex.subcommand(
+        name="movie", description="Look up a movie in the library, with who's watched it"
+    )
     async def movie(
         self,
         interaction: nextcord.Interaction,
-        title: str = nextcord.SlashOption(description="The movie's title", autocomplete=True, max_length=100),
+        title: str = nextcord.SlashOption(
+            description="The movie's title", autocomplete=True, max_length=100
+        ),
     ):
         await self.lookup(interaction, title, "movie")
 
@@ -360,11 +421,15 @@ class MediaCommands(commands.Cog):
     async def _movie_autocomplete(self, interaction: nextcord.Interaction, title: str):
         await interaction.response.send_autocomplete(self._title_suggestions(title, "movie"))
 
-    @plex.subcommand(name="tv", description="Look up a TV show in the library, with who's watched it")
+    @plex.subcommand(
+        name="tv", description="Look up a TV show in the library, with who's watched it"
+    )
     async def tv(
         self,
         interaction: nextcord.Interaction,
-        title: str = nextcord.SlashOption(description="The show's title", autocomplete=True, max_length=100),
+        title: str = nextcord.SlashOption(
+            description="The show's title", autocomplete=True, max_length=100
+        ),
     ):
         await self.lookup(interaction, title, "tv")
 
@@ -382,50 +447,66 @@ class MediaCommands(commands.Cog):
             reply = await self.details.render(str(item["rating_key"]), footer=footer, view=view)
             if reply is not None:
                 return reply
-        return error_state(ErrorKind.INPUT, "Couldn't find a pick that's still in the library.",
-                           hint="An admin can refresh the media cache with /plexadmin cache.")
+        return error_state(
+            ErrorKind.INPUT,
+            "Couldn't find a pick that's still in the library.",
+            hint="An admin can refresh the media cache with /plexadmin cache.",
+        )
 
     @plex.subcommand(name="random", description="Get a random movie or show from the library")
     async def random_pick(
         self,
         interaction: nextcord.Interaction,
         kind: str = nextcord.SlashOption(
-            name="type", description="Movies or TV shows (default: either)", required=False,
+            name="type",
+            description="Movies or TV shows (default: either)",
+            required=False,
             choices={"Movie": "movie", "TV show": "tv"},
         ),
         genre: str = nextcord.SlashOption(
-            description="Only this genre", required=False, autocomplete=True, max_length=50,
+            description="Only this genre", required=False, autocomplete=True, max_length=50
         ),
     ):
         await interaction.response.defer()
         genre = (genre or "").strip() or None
-        pool = await self.media_cache.get_items(media_type=kind, genres=[genre] if genre else None)
+        pool = await self.media_cache.get_items(
+            media_type=kind, genres=[genre] if genre else None
+        )
         if not pool:
             if kind or genre:
                 what = {"movie": "movies", "tv": "TV shows"}.get(kind, "titles")
                 tagged = f" tagged **{escape_markdown(genre)}**" if genre else ""
-                reply = error_state(ErrorKind.INPUT, f"No {what}{tagged} in the library.",
-                                    hint="Pick a genre from the suggestions as you type.")
+                reply = error_state(
+                    ErrorKind.INPUT,
+                    f"No {what}{tagged} in the library.",
+                    hint="Pick a genre from the suggestions as you type.",
+                )
             else:
-                reply = error_state(ErrorKind.INPUT, "The library list is still loading.",
-                                    hint="Try again in a few minutes.")
+                reply = error_state(
+                    ErrorKind.INPUT,
+                    "The library list is still loading.",
+                    hint="Try again in a few minutes.",
+                )
             await reply.send(interaction, ephemeral=True, replace_placeholder=True)
             return
         view = RandomView(self, interaction.user.id, pool)
         try:
             reply = await self.render_pick(view)
         except TautulliUnavailable:
-            await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
+            await service_down("Tautulli").send(
+                interaction, ephemeral=True, replace_placeholder=True
+            )
             return
         view.message = bot_token_handle(interaction, await reply.send(interaction))
 
     @random_pick.on_autocomplete("genre")
-    async def _genre_autocomplete(self, interaction: nextcord.Interaction, genre: str, kind: str = None):
-        typed = (genre or "").strip().lower()
+    async def _genre_autocomplete(
+        self, interaction: nextcord.Interaction, genre: str, kind: Optional[str] = None
+    ):
         genres = self.media_cache.genres(kind) if self.media_cache else []
-        matches = [g for g in genres if g.startswith(typed)] + [g for g in genres if typed in g and not g.startswith(typed)]
+        matches = prefix_matches(genres, genre)
         await interaction.response.send_autocomplete(
-            {genre_label(g): g for g in matches[:Limits.SELECT_OPTIONS]}
+            {genre_label(g): g for g in matches[: Limits.SELECT_OPTIONS]}
         )
 
     # --- /plex recent ---------------------------------------------------------------
@@ -435,10 +516,15 @@ class MediaCommands(commands.Cog):
         self,
         interaction: nextcord.Interaction,
         count: int = nextcord.SlashOption(
-            description="How many to show (default 10)", required=False, min_value=1, max_value=25,
+            description="How many to show (default 10)",
+            required=False,
+            min_value=1,
+            max_value=25,
         ),
         kind: str = nextcord.SlashOption(
-            name="type", description="Only movies or only TV", required=False,
+            name="type",
+            description="Only movies or only TV",
+            required=False,
             choices={"Movies": "movie", "TV": "show"},
         ),
     ):
@@ -447,14 +533,19 @@ class MediaCommands(commands.Cog):
         response = await self.tautulli.get_recently_added(count=count, media_type=kind)
         if not Tautulli.check_response(response):
             logger.error("Failed to retrieve recent additions from Tautulli.")
-            await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
+            await service_down("Tautulli").send(
+                interaction, ephemeral=True, replace_placeholder=True
+            )
             return
         entries = (Tautulli.get_response_data(response, {}) or {}).get("recently_added") or []
         if not entries:
             await empty_state("Nothing's been added recently.").send(interaction)
             return
-        strip = await fetch_poster_strip(self.tautulli, [poster_key(e) for e in entries],
-                                         extra=max(0, len(entries) - STRIP_POSTERS))
+        strip = await fetch_poster_strip(
+            self.tautulli,
+            [poster_key(e) for e in entries],
+            extra=max(0, len(entries) - STRIP_POSTERS),
+        )
         view = RecentView(self, entries)
         reply = Reply([recent_overview(entries, strip=strip)], [strip] if strip else [], view=view)
         view.message = bot_token_handle(interaction, await reply.send(interaction))
@@ -463,46 +554,63 @@ class MediaCommands(commands.Cog):
 
     @staticmethod
     def _qbit_client() -> Optional[qbittorrentapi.Client]:
-        """A qBittorrent client from config, or None when it has no address.
+        """A qBittorrent client from config, or None when qbittorrent.ip isn't set.
 
-        The login is optional: qBittorrent can let clients in without one (its "Bypass authentication"
-        options).
+        The login is optional: qBittorrent can let clients in without one (its "Bypass
+        authentication" options).
         """
         ip, port, username, password = (
             config.get("qbittorrent", key) for key in ("ip", "port", "username", "password")
         )
+        ip = str(ip or "").strip()
         if not ip:
             return None
-        return qbittorrentapi.Client(host=ip, port=port or None, username=username, password=password)
+        return qbittorrentapi.Client(
+            host=ip, port=port or None, username=username, password=password
+        )
 
     async def render_downloads(self) -> tuple:
         """(reply, ok): the downloads card, or the error to send privately."""
         client = self._qbit_client()
-        not_set_up = error_state(ErrorKind.INPUT, "qBittorrent isn't set up.",
-                                 hint="An admin can add it under qbittorrent in config.json or .env.")
         if client is None:
-            return not_set_up, False
+            return (
+                error_state(
+                    ErrorKind.INPUT,
+                    "qBittorrent isn't set up.",
+                    hint="An admin can set qbittorrent.ip in config.json or PLEXBOT_QBITTORRENT_IP.",
+                ),
+                False,
+            )
         try:
-            if client.username:
-                await asyncio.to_thread(client.auth_log_in)
-            torrents = await asyncio.to_thread(client.torrents.info.downloading)
+            torrents = await asyncio.to_thread(_fetch_downloading_torrents, client)
         except (qbittorrentapi.LoginFailed, qbittorrentapi.Forbidden403Error):
             logger.exception("Login to qBittorrent failed.")
             if not client.username:
-                return error_state(ErrorKind.INPUT, "qBittorrent wants a login.",
-                                   hint="An admin can set the qbittorrent username and password."), False
-            return error_state(ErrorKind.SERVICE_DOWN, "qBittorrent didn't accept the bot's login.",
-                               hint="An admin should check the qbittorrent username and password."), False
-        except Exception as e:
-            if not client.username:
-                # Most likely nobody set qBittorrent up, and the default address (localhost:8080) is empty.
-                logger.info(f"Nothing answered as qBittorrent, so it counts as not set up: {e}")
-                return not_set_up, False
+                return (
+                    error_state(
+                        ErrorKind.INPUT,
+                        "qBittorrent wants a login.",
+                        hint="An admin can set the qbittorrent username and password.",
+                    ),
+                    False,
+                )
+            return (
+                error_state(
+                    ErrorKind.SERVICE_DOWN,
+                    "qBittorrent didn't accept the bot's login.",
+                    hint="An admin should check the qbittorrent username and password.",
+                ),
+                False,
+            )
+        except Exception:
             logger.exception("Couldn't reach qBittorrent.")
             return service_down("qBittorrent"), False
         active, stalled = split_torrents(torrents)
         if not active and not stalled:
-            return empty_state("Nothing's downloading right now.", hint="Hit Refresh to check again."), True
+            return (
+                empty_state("Nothing's downloading right now.", hint="Hit Refresh to check again."),
+                True,
+            )
         return downloads_card(active, stalled, now=time.time()), True
 
     @plex.subcommand(description="See what qBittorrent is downloading")
@@ -518,8 +626,9 @@ class MediaCommands(commands.Cog):
 
     # --- /plexadmin cache ---------------------------------------------------------------
 
-    # Admin-only and guild-only via the /plexadmin group.
-    @plexadmin.subcommand(description="Check the media cache behind /plex random and title suggestions")
+    @plexadmin.subcommand(
+        description="Check the media cache behind /plex random and title suggestions"
+    )
     async def cache(self, interaction: nextcord.Interaction):
         reply = cache_status(self.media_cache)
         reply.view = CacheView(self.media_cache)

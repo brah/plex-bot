@@ -4,12 +4,16 @@ import asyncio
 from types import SimpleNamespace
 
 import nextcord
+from fakes import FakeTautulli, build_bot
 
 import plexbot.cogs.utility_commands as help_module
 from plexbot.cogs.utility_commands import (
-    HelpEntry, collect_help_entries, help_category_page, help_overview, visible_entries,
+    HelpEntry,
+    collect_help_entries,
+    help_category_page,
+    help_overview,
+    visible_entries,
 )
-from fakes import FakeTautulli, build_bot
 from plexbot.ui.images import Attachment
 
 ENTRIES = [

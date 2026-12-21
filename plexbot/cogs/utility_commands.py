@@ -1,14 +1,13 @@
 """/plex help: what the bot can do, by category."""
 
 import logging
-import os
 from dataclasses import dataclass
 from typing import Optional
 
 import nextcord
 from nextcord.ext import commands
 
-from plexbot.errors import LoggedView
+from plexbot.errors import AutoSelect, LoggedView
 from plexbot.slash_commands import command_paths, is_admin, plex
 from plexbot.ui.embeds import Reply, card, set_thumbnail
 from plexbot.ui.format import plural, truncate
@@ -19,28 +18,42 @@ logger = logging.getLogger("plexbot.utility_commands")
 
 # (key, emoji, name, summary). Cogs opt in with a `help_category` class attribute.
 CATEGORIES = [
-    ("watching", "\U0001F3AC", "Watching", "Who's streaming right now and how the server is doing"),
-    ("library", "\U0001F4DA", "Library", "Look things up, get a random pick, see what's new"),
-    ("stats", "\U0001F3C6", "Stats", "Top watchers, watch history and what's trending"),
-    ("charts", "\U0001F4CA", "Charts", "When and what people watch, as charts"),
-    ("admin", "\U0001F6E0️", "Admin", "Server admin tools"),
+    (
+        "watching",
+        "\U0001f3ac",
+        "Watching",
+        "Who's streaming right now and how the server is doing",
+    ),
+    ("library", "\U0001f4da", "Library", "Look things up, get a random pick, see what's new"),
+    ("stats", "\U0001f3c6", "Stats", "Top watchers, watch history and what's trending"),
+    ("charts", "\U0001f4ca", "Charts", "When and what people watch, as charts"),
+    ("admin", "\U0001f6e0️", "Admin", "Server admin tools"),
 ]
 
 # Worked examples, keyed by the command's usage path.
 EXAMPLES = {
     "/plex watchers": "/plex watchers",
     "/plex status": "/plex status",
-    "/plexadmin logs": "/plexadmin logs level:Error search:tautulli",
     "/plex movie": "/plex movie title:The Godfather",
     "/plex tv": "/plex tv title:Severance",
     "/plex random": "/plex random type:TV show genre:Comedy",
     "/plex recent": "/plex recent count:5 type:Movies",
+    "/plex upcoming": "/plex upcoming",
     "/plex recommend": "/plex recommend member:@Alice",
+    "/plex downloading": "/plex downloading",
     "/plex top": "/plex top days:30",
+    "/plex stats": "/plex stats days:30",
     "/plex history": "/plex history user:alice",
     "/plex hot": "/plex hot days:14",
     "/plex chart": "/plex chart user:alice days:90",
     "/plex wrapped": "/plex wrapped user:alice year:2025",
+    "/plexadmin users": "/plexadmin users",
+    "/plexadmin link": "/plexadmin link plex_user:alice member:@Alice",
+    "/plexadmin unlink": "/plexadmin unlink plex_user:alice",
+    "/plexadmin ignore": "/plexadmin ignore plex_user:alice",
+    "/plexadmin roles": "/plexadmin roles first:@Plex King",
+    "/plexadmin cache": "/plexadmin cache",
+    "/plexadmin logs": "/plexadmin logs level:Error search:tautulli",
 }
 
 
@@ -54,14 +67,16 @@ class HelpEntry:
 
 def _slash_usage(path: str, command) -> str:
     options = getattr(command, "options", {}) or {}
-    parts = [path] + [f"<{name}>" if option.required else f"[{name}]" for name, option in options.items()]
+    parts = [path] + [
+        f"<{name}>" if option.required else f"[{name}]" for name, option in options.items()
+    ]
     return " ".join(parts)
 
 
 def collect_help_entries(bot) -> list:
     """Help text generated from the slash commands themselves, so it can't drift out of date.
 
-    Old prefix commands aren't listed: typing one gets pointed at its slash command (errors.ErrorHandler).
+    Old prefix commands aren't listed: typing one gets pointed at its slash command.
     """
     entries = []
     for path, command in command_paths(bot):
@@ -70,7 +85,12 @@ def collect_help_entries(bot) -> list:
         if category is None:
             continue
         entries.append(
-            HelpEntry(_slash_usage(path, command), command.description or "", category, EXAMPLES.get(path))
+            HelpEntry(
+                _slash_usage(path, command),
+                command.description or "",
+                category,
+                EXAMPLES.get(path),
+            )
         )
     return entries
 
@@ -114,21 +134,25 @@ def help_category_page(entries, key: str) -> Reply:
     return Reply([card(title=f"{emoji} {name}", description=description, colour=brand_colour())])
 
 
-class HelpCategorySelect(nextcord.ui.StringSelect):
+class HelpCategorySelect(AutoSelect):
     def __init__(self, entries):
-        options = [nextcord.SelectOption(label="Overview", value="overview", emoji="\U0001F3E0")]
+        options = [nextcord.SelectOption(label="Overview", value="overview", emoji="\U0001f3e0")]
         options += [
-            nextcord.SelectOption(label=name, value=key, emoji=emoji, description=truncate(summary, 100))
+            nextcord.SelectOption(
+                label=name, value=key, emoji=emoji, description=truncate(summary, 100)
+            )
             for key, emoji, name, summary in _categories_with(entries)
         ]
-        # See StreamDetailsSelect: nextcord 3.2 never generates the custom_id itself.
-        super().__init__(custom_id=os.urandom(16).hex(), placeholder="Choose a category…",
-                         options=options)
+        super().__init__(placeholder="Choose a category…", options=options)
 
     async def callback(self, interaction: nextcord.Interaction):
         view: HelpView = self.view
         key = self.values[0]
-        reply = help_overview(view.entries) if key == "overview" else help_category_page(view.entries, key)
+        reply = (
+            help_overview(view.entries)
+            if key == "overview"
+            else help_category_page(view.entries, key)
+        )
         reply.view = view
         await interaction.response.edit_message(**reply.edit_payload())
         view.refresh_private(interaction)

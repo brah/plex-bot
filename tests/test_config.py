@@ -63,6 +63,7 @@ def test_environment_alone_is_enough(monkeypatch, tmp_path):
     assert cfg.get("tautulli", "ip") == "tautulli:8181"
     assert cfg.get("tautulli", "use_https") is False
     assert cfg.get("discord", "admin_ids") == ["1", "2"]
+    assert cfg.get("qbittorrent", "ip") == ""
 
 
 def test_text_in_the_file_is_read_as_the_settings_type(monkeypatch, tmp_path, caplog):

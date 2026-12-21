@@ -3,11 +3,21 @@
 import asyncio
 from types import SimpleNamespace
 
-from fakes import (
-    EPISODE_PAUSED, MOVIE_PLAYING, FakeMessage, FakeTautulli, Recorder, build_bot, component_payload,
-    many_sessions, member_payload, patch_images, settle, MESSAGE_ID,
-)
 import nextcord
+from fakes import (
+    EPISODE_PAUSED,
+    MESSAGE_ID,
+    MOVIE_PLAYING,
+    FakeMessage,
+    FakeTautulli,
+    Recorder,
+    build_bot,
+    component_payload,
+    many_sessions,
+    member_payload,
+    patch_images,
+    settle,
+)
 
 from plexbot.cogs.server_commands import StreamDetailsSelect, StreamDetailView, WatchersView
 
@@ -261,8 +271,9 @@ def test_stream_managers_get_stop_button(monkeypatch):
 
 
 def test_stop_suggestions_only_for_stream_managers(monkeypatch):
-    import plexbot.cogs.server_commands as server_commands
     from fakes import interaction
+
+    import plexbot.cogs.server_commands as server_commands
 
     sent = []
 
@@ -338,8 +349,11 @@ def test_stop_from_detail_replaces_card_with_confirmation(monkeypatch):
 def test_stop_confirmation_mentions_a_linked_viewer(monkeypatch):
     from plexbot import utilities
 
-    monkeypatch.setattr(utilities, "mapped_discord_user",
-                        lambda bot, username: SimpleNamespace(mention="<@42>") if username == "alice" else None)
+    monkeypatch.setattr(
+        utilities,
+        "mapped_discord_user",
+        lambda bot, username: SimpleNamespace(mention="<@42>") if username == "alice" else None,
+    )
 
     async def run():
         _bot, cog = build_bot(FakeTautulli([MOVIE_PLAYING]))
