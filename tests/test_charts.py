@@ -7,16 +7,26 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 import nextcord
-from nextcord.ext import commands
 import pytest
+from fakes import FakeTautulli, Recorder, build_cog_bot, interaction
 from PIL import Image
 
-from plexbot import plays as play_history, utilities
+from plexbot import plays as play_history
+from plexbot import utilities
 from plexbot.cogs.visualizations import (
-    WATCH_TIME, Visualizations, days_chart, hour_label, hours_chart, library_chart, media_chart, months_chart,
-    titles_chart, top_titles, users_chart, utc_offset,
+    WATCH_TIME,
+    Visualizations,
+    days_chart,
+    hour_label,
+    hours_chart,
+    library_chart,
+    media_chart,
+    months_chart,
+    titles_chart,
+    top_titles,
+    users_chart,
+    utc_offset,
 )
-from fakes import GUILD_ID, FakeTautulli, Recorder, interaction
 
 
 @pytest.fixture(autouse=True)
@@ -30,9 +40,9 @@ def _at(y, m, d, h=20):
 
 
 PLAYS = [
-    (_at(2026, 10, 10, 21), {"user": "alice", "friendly_name": "Alice", "media_type": "episode"}),  # Saturday
+    (_at(2026, 10, 10, 21), {"user": "alice", "friendly_name": "Alice", "media_type": "episode"}),
     (_at(2026, 10, 10, 21), {"user": "alice", "friendly_name": "Alice", "media_type": "movie"}),
-    (_at(2026, 10, 12, 9), {"user": "bob", "friendly_name": "Bob", "media_type": "episode"}),  # Monday
+    (_at(2026, 10, 12, 9), {"user": "bob", "friendly_name": "Bob", "media_type": "episode"}),
     (_at(2026, 9, 1, 21), {"user": "bob", "friendly_name": "Bob", "media_type": "track"}),
 ]
 
@@ -71,7 +81,8 @@ class TestAggregation:
         assert len(dates) == 7
         assert series["TV"] == [0, 1, 0, 1, 0, 0, 0]
         assert series["Movie"] == [0, 1, 0, 0, 0, 0, 0]
-        assert takeaway == "2 episodes · 1 movie · 0.4 plays a day"  # the September track is outside the window
+        # The September track is outside the 7-day window.
+        assert takeaway == "2 episodes · 1 movie · 0.4 plays a day"
         assert render.keywords["width"] == pytest.approx(0.8)
 
     def test_media_counts_whole_weeks_past_ninety_days(self):
@@ -96,18 +107,39 @@ class TestAggregation:
 
     def test_top_titles_sum_episodes_per_show(self):
         rows = [
-            {"media_type": "episode", "grandparent_title": "Andor", "grandparent_rating_key": 1, "play_duration": 600},
-            {"media_type": "episode", "grandparent_title": "Andor", "grandparent_rating_key": 1, "play_duration": 600},
-            {"media_type": "episode", "grandparent_title": "Shogun", "grandparent_rating_key": 2,
-             "play_duration": 7200},
+            {
+                "media_type": "episode",
+                "grandparent_title": "Andor",
+                "grandparent_rating_key": 1,
+                "play_duration": 600,
+            },
+            {
+                "media_type": "episode",
+                "grandparent_title": "Andor",
+                "grandparent_rating_key": 1,
+                "play_duration": 600,
+            },
+            {
+                "media_type": "episode",
+                "grandparent_title": "Shogun",
+                "grandparent_rating_key": 2,
+                "play_duration": 7200,
+            },
             {"media_type": "movie", "title": "Heat", "year": 1995, "rating_key": 3, "duration": 9000},
         ]
         plays = [(_at(2026, 10, 10), row) for row in rows]
         assert [(row["grandparent_title"], n) for row, n in top_titles(plays, "episode")] == [
-            ("Andor", 2), ("Shogun", 1)]
+            ("Andor", 2),
+            ("Shogun", 1),
+        ]
         by_time = top_titles(plays, "episode", WATCH_TIME)
-        assert [(row["grandparent_title"], n) for row, n in by_time] == [("Shogun", 7200), ("Andor", 1200)]
-        ranking, render = titles_chart(by_time, [None, None], filename="chart-shows.png", measure=WATCH_TIME)
+        assert [(row["grandparent_title"], n) for row, n in by_time] == [
+            ("Shogun", 7200),
+            ("Andor", 1200),
+        ]
+        ranking, render = titles_chart(
+            by_time, [None, None], filename="chart-shows.png", measure=WATCH_TIME
+        )
         assert ranking == "`1.` **Shogun** · 2h\n`2.` **Andor** · 20m"
         assert render.args[0] == [2.0, 1200 / 3600]
         assert render.args[3] == ["2h", "20m"]
@@ -115,8 +147,12 @@ class TestAggregation:
         assert titles_chart(movies, [None], filename="x.png")[0] == "`1.` **Heat (1995)** · 1 play"
 
     def test_library_counts_titles_added_from_zero(self):
-        titles = [(date(2026, 10, 14), "Movies"), (date(2026, 10, 14), "Movies"), (date(2026, 10, 15), "TV shows"),
-                  (date(2020, 1, 1), "Movies")]
+        titles = [
+            (date(2026, 10, 14), "Movies"),
+            (date(2026, 10, 14), "Movies"),
+            (date(2026, 10, 15), "TV shows"),
+            (date(2020, 1, 1), "Movies"),
+        ]
         takeaway, render = library_chart(titles, today=date(2026, 10, 15), days=3)
         assert takeaway == "**+2 movies** · **+1 show** · now 3 movies and 1 show"
         dates, running = render.args[0], render.args[1]
@@ -142,7 +178,7 @@ class TestAggregation:
 
 class TestRendering:
     def test_every_chart_renders_a_png(self):
-        for takeaway, render in (
+        for _takeaway, render in (
             hours_chart(PLAYS), days_chart(PLAYS), users_chart(PLAYS, lambda row: row["friendly_name"]),
             media_chart(PLAYS, today=date(2026, 10, 15), days=30),
             months_chart(PLAYS, today=date(2026, 10, 15), days=365),
@@ -155,9 +191,12 @@ class TestRendering:
 
     def test_poster_chart_renders_with_and_without_posters(self):
         from fakes import _png
+
         from plexbot.ui.charts import poster_chart
 
-        attachment = poster_chart([3, 1], [_png(), None], ["Andor", "Shogun"], ["3", "1"], filename="chart-shows.png")
+        attachment = poster_chart(
+            [3, 1], [_png(), None], ["Andor", "Shogun"], ["3", "1"], filename="chart-shows.png"
+        )
         assert attachment.data[:8] == b"\x89PNG\r\n\x1a\n"
         assert poster_chart([0], [None], ["x"], ["0"], filename="x.png") is None
 
@@ -165,8 +204,13 @@ class TestRendering:
         from plexbot.ui.charts import line_chart
 
         days = [date(2026, 10, 13), date(2026, 10, 14)]
-        attachment = line_chart(days, {"Movies": [0, 2], "TV shows": [0, 0]}, {}, filename="chart-library.png",
-                                unit="Titles added")
+        attachment = line_chart(
+            days,
+            {"Movies": [0, 2], "TV shows": [0, 0]},
+            {},
+            filename="chart-library.png",
+            unit="Titles added",
+        )
         assert attachment.data[:8] == b"\x89PNG\r\n\x1a\n"
         assert line_chart(days, {"Movies": [0, 0]}, {}, filename="x.png", unit="x") is None
 
@@ -178,16 +222,7 @@ class TestRendering:
 
 
 def _build(tautulli):
-    from plexbot.bot import PlexBot, install_slash_groups
-
-    bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None,
-                  default_guild_ids=[GUILD_ID])
-    bot.shared_resources = {"tautulli": tautulli}
-    bot._connection.application_id = 999
-    install_slash_groups(bot)
-    cog = Visualizations(bot)
-    bot.add_cog(cog)
-    return bot, cog
+    return build_cog_bot(Visualizations, tautulli)
 
 
 def _run(fn, tautulli):
@@ -201,12 +236,21 @@ def _run(fn, tautulli):
 def _history(*rows_ago):
     """History rows that started `hours` ago, as (user, hours, media_type)."""
     now = int(time.time())
-    return [{"user": user, "friendly_name": user.title(), "started": now - hours * 3600, "media_type": kind}
-            for user, hours, kind in rows_ago]
+    return [
+        {
+            "user": user,
+            "friendly_name": user.title(),
+            "started": now - hours * 3600,
+            "media_type": kind,
+        }
+        for user, hours, kind in rows_ago
+    ]
 
 
 def _open(bot, cog, **options):
-    return Visualizations.chart.callback(cog, interaction(bot), **{"user": None, "days": None, **options})
+    return Visualizations.chart.callback(
+        cog, interaction(bot), **{"user": None, "days": None, **options}
+    )
 
 
 def _pick(select, value):
@@ -220,17 +264,26 @@ def _defaults(select):
 
 def test_plays_keep_only_the_fields_charts_read():
     tautulli = FakeTautulli([])
-    tautulli.history = [dict(row, title="Heat", ip_address="10.0.0.5") for row in _history(("alice", 2, "movie"))]
+    tautulli.history = [
+        dict(row, title="Heat", ip_address="10.0.0.5") for row in _history(("alice", 2, "movie"))
+    ]
     plays = _run(lambda bot, cog: play_history.plays(cog.tautulli, 30), tautulli)
-    assert plays[0][1] == {"user": "alice", "friendly_name": "Alice", "media_type": "movie",
-                           "title": "Heat", "started": tautulli.history[0]["started"]}
+    assert plays[0][1] == {
+        "user": "alice",
+        "friendly_name": "Alice",
+        "media_type": "movie",
+        "title": "Heat",
+        "started": tautulli.history[0]["started"],
+    }
 
 
 class TestCommands:
     def test_opens_on_plays_per_day_for_everyone(self, monkeypatch):
         recorder = Recorder(monkeypatch)
         tautulli = FakeTautulli([])
-        tautulli.history = _history(("alice", 2, "episode"), ("mallory", 3, "movie"), ("bob", 24 * 40, "movie"))
+        tautulli.history = _history(
+            ("alice", 2, "episode"), ("mallory", 3, "movie"), ("bob", 24 * 40, "movie")
+        )
         _run(_open, tautulli)
         params = tautulli.history_calls[-1]
         assert "user_id" not in params
@@ -244,8 +297,8 @@ class TestCommands:
         kind, viewer, *buttons = sent["view"].children
         windows, measures = buttons[:4], buttons[4:]
         assert [o.label for o in kind.options] == [
-            "Over time", "By hour of day", "By day of week", "Per viewer", "Per month", "Top shows", "Top movies",
-            "Library growth"]
+            "Over time", "By hour of day", "By day of week", "Per viewer", "Per month",
+            "Top shows", "Top movies", "Library growth"]
         assert _defaults(kind) == ["media"]
         assert [o.label for o in viewer.options] == ["Everyone", "Alice"]  # mallory is ignored
         assert _defaults(viewer) == ["*everyone"]
@@ -339,7 +392,9 @@ class TestChartView:
     def _open(self, monkeypatch):
         tautulli = FakeTautulli([])
         tautulli.settings = {"default_timezone": "Australia/Sydney"}
-        tautulli.history = _history(("alice", 2, "episode"), ("bob", 30, "movie"), ("bob", 31, "movie"))
+        tautulli.history = _history(
+            ("alice", 2, "episode"), ("bob", 30, "movie"), ("bob", 31, "movie")
+        )
         return Recorder(monkeypatch), tautulli
 
     def test_dropdown_switches_chart_without_refetching(self, monkeypatch):
@@ -396,7 +451,9 @@ class TestChartView:
         assert embed.title == "👥 Plays per viewer"
         assert embed.author.name is None
         assert view.viewer is None
-        assert not any(isinstance(c, nextcord.ui.StringSelect) for c in view.children[1:])  # no viewer dropdown
+        assert not any(
+            isinstance(c, nextcord.ui.StringSelect) for c in view.children[1:]
+        )  # no viewer dropdown
 
     def test_window_buttons_refetch_and_long_windows_go_weekly(self, monkeypatch):
         recorder, tautulli = self._open(monkeypatch)
@@ -427,7 +484,8 @@ class TestChartView:
             return view
 
         view = _run(run, tautulli)
-        assert recorder.last("edit_original_message")["embeds"][0].description.startswith("-# Last 365 days")
+        desc = recorder.last("edit_original_message")["embeds"][0].description
+        assert desc.startswith("-# Last 365 days")
         assert [(b.label, b.disabled) for b in view.children[2:6]] == [
             ("7 days", True), ("30 days", True), ("90 days", False), ("1 year", False)]
 
@@ -519,7 +577,10 @@ class TestChartView:
                                     {"section_id": 2, "section_type": "show"},
                                     {"section_id": 3, "section_type": "artist"}]  # music isn't counted
         tautulli.library_items = {
-            "1": [{"title": "Heat", "added_at": now - 2 * 86400}, {"title": "Alien", "added_at": now - 400 * 86400}],
+            "1": [
+                {"title": "Heat", "added_at": now - 2 * 86400},
+                {"title": "Alien", "added_at": now - 400 * 86400},
+            ],
             "2": [{"title": "Andor", "added_at": now - 60 * 86400}],
             "3": [{"title": "Abba", "added_at": now - 86400}],
         }
@@ -598,8 +659,9 @@ class TestChartView:
 
 
 def test_stats_activity_page_is_drawn_on_first_click(monkeypatch):
-    from plexbot.cogs.plex_stats import PlexStats
     from fakes import build_stats_bot
+
+    from plexbot.cogs.plex_stats import PlexStats
 
     recorder = Recorder(monkeypatch)
     tautulli = FakeTautulli([])
@@ -634,8 +696,9 @@ def test_stats_activity_page_is_drawn_on_first_click(monkeypatch):
 def test_stats_activity_page_reads_at_most_a_year(monkeypatch):
     from datetime import date, timedelta
 
-    from plexbot.cogs.plex_stats import PlexStats
     from fakes import build_stats_bot
+
+    from plexbot.cogs.plex_stats import PlexStats
 
     recorder = Recorder(monkeypatch)
     tautulli = FakeTautulli([])
@@ -684,12 +747,17 @@ def test_a_window_is_whole_days_so_the_header_matches_the_bars():
     midnight = datetime.combine(first_day, datetime.min.time(), tzinfo=timezone.utc)
 
     def play(at):
-        return {"user": "alice", "friendly_name": "Alice", "started": int(at.timestamp()), "media_type": "movie"}
+        return {
+            "user": "alice",
+            "friendly_name": "Alice",
+            "started": int(at.timestamp()),
+            "media_type": "movie",
+        }
 
     tautulli = FakeTautulli([])
     tautulli.history = [play(midnight + timedelta(minutes=30)), play(midnight - timedelta(seconds=1))]
     plays = _run(lambda bot, cog: play_history.plays(cog.tautulli, 7), tautulli)
-    assert [moment.date() for moment, _row in plays] == [first_day]  # the day before isn't in the bars either
+    assert [moment.date() for moment, _row in plays] == [first_day]
     takeaway, _render = media_chart(plays, today=first_day + timedelta(days=6), days=7)
     assert takeaway.startswith("1 movie")
 
@@ -699,9 +767,10 @@ def test_a_picked_username_wins_over_someone_elses_discord_name():
 
     users = [{"username": "sam", "friendly_name": "Sam"}, {"username": "alex", "friendly_name": "Alex"}]
     plex_users = PlexUsers(bot=None, tautulli=None)
-    plex_users.name = lambda row: "alex" if row["username"] == "sam" else row["friendly_name"]  # Sam is "alex" on Discord
-    assert plex_users.match(users, "alex")["username"] == "alex"  # what picking Alex's suggestion sends
-    assert plex_users.match(users, "SAM")["username"] == "sam"  # typed names still match in any case
+    # Sam is "alex" on Discord.
+    plex_users.name = lambda row: "alex" if row["username"] == "sam" else row["friendly_name"]
+    assert plex_users.match(users, "alex")["username"] == "alex"
+    assert plex_users.match(users, "SAM")["username"] == "sam"
 
 
 def test_a_plex_name_wins_over_someone_elses_discord_name():
@@ -709,17 +778,23 @@ def test_a_plex_name_wins_over_someone_elses_discord_name():
 
     users = [{"username": "sam", "friendly_name": "Sam"}, {"username": "alex2", "friendly_name": "Alex"}]
     plex_users = PlexUsers(bot=None, tautulli=None)
-    plex_users.name = lambda row: "Alex" if row["username"] == "sam" else row["friendly_name"]  # Sam is "Alex" on Discord
+    # Sam is "Alex" on Discord.
+    plex_users.name = lambda row: "Alex" if row["username"] == "sam" else row["friendly_name"]
     assert plex_users.match(users, "alex")["username"] == "alex2"
-    assert plex_users.match(users, " ") is None  # blank text matches nobody
+    assert plex_users.match(users, " ") is None
 
 
 def test_plays_between_keeps_only_that_window():
     """/plex wrapped asks for one calendar year: plays on either side of it are dropped."""
     tautulli = FakeTautulli()
+    moments = ((2025, 12, 31, 23, 59, 59), (2026, 1, 1), (2026, 12, 31, 23, 59, 59), (2027, 1, 1))
     tautulli.history = [
-        {"user": "alice", "media_type": "movie", "started": int(datetime(*moment, tzinfo=timezone.utc).timestamp())}
-        for moment in ((2025, 12, 31, 23, 59, 59), (2026, 1, 1), (2026, 12, 31, 23, 59, 59), (2027, 1, 1))
+        {
+            "user": "alice",
+            "media_type": "movie",
+            "started": int(datetime(*moment, tzinfo=timezone.utc).timestamp()),
+        }
+        for moment in moments
     ]
     since, until = datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2027, 1, 1, tzinfo=timezone.utc)
 
@@ -727,6 +802,9 @@ def test_plays_between_keeps_only_that_window():
         return await play_history.plays_between(cog.tautulli, since, until)
 
     plays = _run(run, tautulli)
-    assert sorted(p[0].isoformat() for p in plays) == ["2026-01-01T00:00:00+00:00", "2026-12-31T23:59:59+00:00"]
+    assert sorted(p[0].isoformat() for p in plays) == [
+        "2026-01-01T00:00:00+00:00",
+        "2026-12-31T23:59:59+00:00",
+    ]
     assert tautulli.history_calls[0]["after"] == "2025-12-31"
     assert tautulli.history_calls[0]["before"] == "2027-01-02"

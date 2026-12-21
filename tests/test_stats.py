@@ -6,16 +6,26 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from fakes import FakeTautulli, Recorder, build_stats_bot, interaction, patch_images
 from nextcord import ButtonStyle
 from nextcord.utils import escape_markdown
 
 from plexbot import utilities
 from plexbot.cogs import plex_stats
 from plexbot.cogs.plex_stats import (
-    _ALL_TIME, _STATS, PlexStats, hot_summary, library_line, media_card, overview_card, peak_line, popular_lines,
-    tautulli_duration, top_card, users_card,
+    _ALL_TIME,
+    _STATS,
+    PlexStats,
+    hot_summary,
+    library_line,
+    media_card,
+    overview_card,
+    peak_line,
+    popular_lines,
+    tautulli_duration,
+    top_card,
+    users_card,
 )
-from fakes import FakeTautulli, Recorder, build_stats_bot, interaction, patch_images
 
 NOW = int(time.time())
 
@@ -83,11 +93,13 @@ class TestRenderers:
         stats = {stat_id: [] for stat_id in _STATS}
         embed = overview_card(stats, [], days=7, strip=None)
         assert embed.description == "-# Last 7 days"
-        assert [(f.name, f.value) for f in embed.fields] == [("Top titles", "Nothing was watched in the last 7 days.")]
+        assert [(f.name, f.value) for f in embed.fields] == [
+            ("Top titles", "Nothing was watched in the last 7 days.")]
         assert embed.footer.text is None  # no library totals, so no footer
         assert embed.image.url is None
         tv = media_card("show", stats, [], days=7, strip=None)
-        assert [(f.name, f.value) for f in tv.fields] == [("🔥 Most popular", "Nothing was watched in the last 7 days.")]
+        assert [(f.name, f.value) for f in tv.fields] == [
+            ("🔥 Most popular", "Nothing was watched in the last 7 days.")]
 
     def test_media_card_splits_libraries_and_shows_watch_time_for_tv(self):
         stats = {stat_id: [] for stat_id in _STATS}
@@ -125,7 +137,10 @@ class TestRenderers:
 
     def test_overview_platforms_and_peak(self):
         stats = {stat_id: [] for stat_id in _STATS}
-        stats["top_platforms"] = [{"platform": "Roku", "total_plays": 12}, {"platform": "Chrome", "total_plays": 1}]
+        stats["top_platforms"] = [
+            {"platform": "Roku", "total_plays": 12},
+            {"platform": "Chrome", "total_plays": 1},
+        ]
         stats["most_concurrent"] = [{"title": "Concurrent Transcodes", "count": 2},
                                     {"title": "Concurrent Streams", "count": 6, "started": 1_700_000_000}]
         fields = {f.name: f.value for f in overview_card(stats, [], days=30, strip=None).fields}
@@ -170,13 +185,17 @@ class TestHot:
         assert sections["🔥 Trending"] == ["**Severance** · 2 people · 7 plays"]
         assert sections["🆕 New and watched"] == ["🎬 **Heat (1995)** · 1 play"]
         # Six episodes of one show is one title, as in the totals line.
-        assert sections["🏃 Most active"] == ["🥇 **Alice** · 6 plays · 1 title", "🥈 **Bob** · 2 plays · 2 titles"]
+        assert sections["🏃 Most active"] == [
+            "🥇 **Alice** · 6 plays · 1 title",
+            "🥈 **Bob** · 2 plays · 2 titles",
+        ]
         assert sections["🍿 Binge watchers"] == ["**Alice** binged **Severance** (6 episodes)"]
         assert sections["🧭 First to check out"] == ["**Bob** tried **Heat**"]
         assert summary["leader"] == "TV leads: 7 episodes to 1 movie"
 
     def test_quiet_week_has_no_empty_sections(self):
-        summary = hot_summary(_plays([_play("alice", "Heat", key="m1", media_type="movie")]), [], days=7, name=name)
+        plays = _plays([_play("alice", "Heat", key="m1", media_type="movie")])
+        summary = hot_summary(plays, [], days=7, name=name)
         assert [heading for heading, _ in summary["sections"]] == ["🏃 Most active"]
         assert summary["leader"] is None
 
@@ -188,28 +207,52 @@ class TestHot:
             return {**row, "watched_status": 1}
 
         history = [
-            # Alice: Heat to the end twice (both after midnight), then its last 13 minutes again: Tautulli
-            # marks that watched, as it ended at the end, but it isn't a rewatch.
-            finished({**_play("alice", "Heat", key="m1", media_type="movie", date=saturday + 3600), **heat}),
-            finished({**_play("alice", "Heat", key="m1", media_type="movie", date=saturday + 3 * 3600), **heat}),
-            finished({**_play("alice", "Heat", key="m1", media_type="movie", date=saturday + 12 * 3600), **heat,
-                      "play_duration": 780}),
+            # Alice: Heat to the end twice (both after midnight), then its last 13 minutes again:
+            # Tautulli marks that watched, as it ended at the end, but it isn't a rewatch.
+            finished({
+                **_play("alice", "Heat", key="m1", media_type="movie", date=saturday + 3600),
+                **heat,
+            }),
+            finished({
+                **_play("alice", "Heat", key="m1", media_type="movie", date=saturday + 3 * 3600),
+                **heat,
+            }),
+            finished({
+                **_play("alice", "Heat", key="m1", media_type="movie", date=saturday + 12 * 3600),
+                **heat,
+                "play_duration": 780,
+            }),
             # Bob: four hours of one show in an afternoon.
             *({**_play("bob", f"Ep {i}", show="Severance", key=f"s{i}", date=saturday + (13 + i) * 3600),
                "play_duration": 3600} for i in range(4)),
             # Carol: three different movies, none finished.
             *(_play("carol", title, key=title, media_type="movie", date=saturday + 15 * 3600)
               for title in ("Alien", "Up", "Jaws")),
-            # Dave: a playlist after midnight, every song a play. Music wins no awards.
-            *({**_play("dave", f"Song {i}", show="Bach", key=f"t{i}", media_type="track",
-                       date=saturday + 2 * 3600 + i * 200), "play_duration": 200} for i in range(6)),
+            # Dave: a playlist after midnight across five artists. Music wins no awards or spots.
+            *(
+                {
+                    **_play(
+                        "dave",
+                        f"Song {i}",
+                        show=f"Artist {i}",
+                        key=f"t{i}",
+                        media_type="track",
+                        date=saturday + 2 * 3600 + i * 200,
+                    ),
+                    "play_duration": 200,
+                }
+                for i in range(6)
+            ),
         ]
-        assert dict(hot_summary(_plays(history), [], days=7, name=name)["sections"])["🏅 Awards"] == [
+        summary = hot_summary(_plays(history), [], days=7, name=name)
+        sections = dict(summary["sections"])
+        assert sections["🏅 Awards"] == [
             "🔁 Most rewatched · **Alice** watched **Heat (1995)** 2 times",
             "🦉 Night owl · **Alice**, 2 plays after midnight",
             "🛋️ Longest day · **Bob**, 4h on Sat 24 Oct",
             "🗺️ Explorer · **Carol**, 3 titles",
         ]
+        assert not any("Dave" in line for line in sections["🏃 Most active"])
 
 
 def _run(fn, tautulli):
@@ -388,7 +431,8 @@ class TestCommands:
 
         # Second place has no role now, and bob overtook alice.
         monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [1, 0, 3])
-        asyncio.run(PlexStats._assign_top_roles(None, guild, [{"user": "bob"}, {"user": "alice"}, {"user": "eve"}]))
+        reordered = [{"user": "bob"}, {"user": "alice"}, {"user": "eve"}]
+        asyncio.run(PlexStats._assign_top_roles(None, guild, reordered))
         assert bob.roles == [second, first]  # a role the bot no longer manages stays put
         assert alice.roles == []
         assert eve.roles == [third]
@@ -396,7 +440,8 @@ class TestCommands:
         # First place's role is now above the bot's own: only that place is skipped.
         monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [1, 2, 3])
         guild.me = SimpleNamespace(top_role=Role(0, 4.5))
-        asyncio.run(PlexStats._assign_top_roles(None, guild, [{"user": "eve"}, {"user": "alice"}, {"user": "bob"}]))
+        reordered = [{"user": "eve"}, {"user": "alice"}, {"user": "bob"}]
+        asyncio.run(PlexStats._assign_top_roles(None, guild, reordered))
         assert eve.roles == []
         assert alice.roles == [second]
         assert bob.roles == [first, third]
@@ -443,9 +488,12 @@ class TestCommands:
         assert sent["embeds"][0].footer.text == "10 movies"
         assert [f.filename for f in sent["files"]] == ["posters.png"]
         assert opened == [
-            ("Overview", ButtonStyle.primary), ("Movies", ButtonStyle.secondary), ("TV", ButtonStyle.secondary),
-            ("Users", ButtonStyle.secondary)]
-        flipped = [kwargs for kind, kwargs in recorder.calls if kind == "edit_message"][0]
+            ("Overview", ButtonStyle.primary),
+            ("Movies", ButtonStyle.secondary),
+            ("TV", ButtonStyle.secondary),
+            ("Users", ButtonStyle.secondary),
+        ]
+        flipped = next(kwargs for kind, kwargs in recorder.calls if kind == "edit_message")
         assert flipped["embeds"][0].title == "🎬 Movie stats"
         assert flipped["embeds"][0].fields[0].value == "`1.` **Heat (1995)** · 3 plays · 2 people"
         assert [f.filename for f in flipped["files"]] == ["posters.png"]
@@ -455,8 +503,14 @@ class TestCommands:
         recorder = Recorder(monkeypatch)
         tautulli = FakeTautulli([])
         tautulli.home_stats = {
-            "popular_movies": [{"title": f"Movie {i}", "media_type": "movie", "thumb": f"/m/{i}"} for i in range(6)],
-            "popular_tv": [{"title": f"Show {i}", "media_type": "show", "thumb": f"/s/{i}"} for i in range(6)],
+            "popular_movies": [
+                {"title": f"Movie {i}", "media_type": "movie", "thumb": f"/m/{i}"}
+                for i in range(6)
+            ],
+            "popular_tv": [
+                {"title": f"Show {i}", "media_type": "show", "thumb": f"/s/{i}"}
+                for i in range(6)
+            ],
         }
         sections = []
 
@@ -525,7 +579,19 @@ class TestCommands:
         tautulli.history = [_play("alice", "Old", key="x", date=NOW - 30 * 86400)]
         _run_hot(tautulli)
         assert tautulli.history_calls[-1]["after"]
-        assert "Nobody's watched anything in the last 7 days." in recorder.last("followup")["embeds"][0].description
+        desc = recorder.last("followup")["embeds"][0].description
+        assert "Nobody's watched anything in the last 7 days." in desc
+
+    def test_hot_music_only_week_is_empty(self, monkeypatch):
+        recorder = Recorder(monkeypatch)
+        tautulli = FakeTautulli([])
+        tautulli.history = [
+            _play("alice", f"Song {i}", show=f"Artist {i}", key=f"t{i}", media_type="track")
+            for i in range(5)
+        ]
+        _run_hot(tautulli)
+        desc = recorder.last("followup")["embeds"][0].description
+        assert "Nobody's watched anything in the last 7 days." in desc
 
     def test_hot_counts_the_same_days_as_chart(self, monkeypatch):
         recorder = Recorder(monkeypatch)
@@ -543,9 +609,14 @@ class TestCommands:
     def test_hot_awards_count_only_finished_plays(self, monkeypatch):
         recorder = Recorder(monkeypatch)
         tautulli = FakeTautulli([])
-        tautulli.history = [{**_play("alice", "Heat", key="m1", media_type="movie", date=NOW - minutes * 60),
-                             "watched_status": status, "play_duration": 6000}
-                            for minutes, status in ((1, 1), (2, 1), (3, 0.5))]
+        tautulli.history = [
+            {
+                **_play("alice", "Heat", key="m1", media_type="movie", date=NOW - minutes * 60),
+                "watched_status": status,
+                "play_duration": 6000,
+            }
+            for minutes, status in ((1, 1), (2, 1), (3, 0.5))
+        ]
         _run_hot(tautulli)
         fields = {f.name: f.value for f in recorder.last("followup")["embeds"][0].fields}
         assert "watched **Heat** 2 times" in fields["🏅 Awards"]

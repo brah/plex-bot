@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections import Counter, defaultdict
 from functools import partial
-from typing import Awaitable, Callable, Optional
+from typing import Awaitable, Callable, List, Optional
 
 import nextcord
 from nextcord.ext import commands, tasks
@@ -18,20 +18,31 @@ from plexbot.slash_commands import plex
 from plexbot.tautulli_wrapper import Tautulli
 from plexbot.ui.cards import media_icon, recent_viewer_line, session_title
 from plexbot.ui.embeds import Reply, bot_token_handle, card, empty_state, service_down
-from plexbot.ui.format import join, plural, timestamp, to_int, truncate
+from plexbot.ui.format import format_duration, join, plural, timestamp, to_int, truncate
 from plexbot.ui.images import fetch_poster_strip, fetch_sectioned_strip, poster_key
 from plexbot.ui.theme import Colour, Limits, brand_colour
 from plexbot.utilities import (
-    FINISHED_MOVIE_SECONDS, ITEM_KEYS, library_totals,
-    UserMappings, format_duration, ignored_usernames, play_seconds, plex_username, top_role_ids, viewer_avatar,
-    viewer_mention, viewer_name,
+    FINISHED_MOVIE_SECONDS,
+    ITEM_KEYS,
+    UserMappings,
+    history_work_key,
+    history_work_title,
+    ignored_usernames,
+    library_totals,
+    play_seconds,
+    plex_username,
+    top_role_ids,
+    viewer_avatar,
+    viewer_mention,
+    viewer_name,
 )
 
 logger = logging.getLogger("plexbot.plex_stats")
 
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 _RANKED = 10
-_PODIUM = 3  # /plex top gives the top three a second line
+_PODIUM = 3  # /plex top and Users give the top three a second line
+_VIDEO_KINDS = ("movie", "episode")
 
 
 def _role_days() -> int:
@@ -47,10 +58,6 @@ def _escaped(text, limit: int = 80) -> str:
     return escape_markdown(truncate(str(text or "Unknown"), limit))
 
 
-# The renderers below take `name`: a viewer's name ready for embed text, as viewer_mention gives it
-# (their Discord @mention when linked, else their escaped Plex name).
-
-
 def _poster_keys(rows) -> list:
     """The rows' distinct poster keys, in order."""
     return list(dict.fromkeys(key for key in map(poster_key, rows) if key))
@@ -61,13 +68,37 @@ async def _poster_strip(tautulli, rows) -> Optional[object]:
     return await fetch_poster_strip(tautulli, _poster_keys(rows))
 
 
-# --- /plex top -------------------------------------------------------------------
+# --- /plex top and Users podium --------------------------------------------------
 
 
 def _last_watched(row: dict) -> Optional[str]:
     if row.get("media_type") == "episode":
         return row.get("grandparent_title") or row.get("title")
     return row.get("grandchild_title") or row.get("title")
+
+
+def _podium_lines(
+    rows,
+    *,
+    name: Callable[[dict], str],
+    include_plays: bool = False,
+    include_last_play: bool = False,
+) -> List[str]:
+    """Ranked viewer lines (top 3 podium with Last watched, blank gap, then ranks 4..10)."""
+    lines: List[str] = []
+    for rank, row in enumerate(rows[:_RANKED], 1):
+        if rank == _PODIUM + 1:
+            lines.append("")
+        watched = format_duration(to_int(row.get("total_duration")))
+        plays_part = plural(to_int(row.get("total_plays")), "play") if include_plays else None
+        lines.append(join([f"{rank_prefix(rank)} **{name(row)}**", watched, plays_part]))
+        last = _last_watched(row)
+        if last and rank <= _PODIUM:
+            when = to_int(row.get("last_play")) if include_last_play else 0
+            lines.append(
+                join([f"-# Last watched {_escaped(last)}", timestamp(when) if when else None])
+            )
+    return lines
 
 
 _SECONDS = {"day": 86400, "hr": 3600, "min": 60, "sec": 1}
@@ -82,30 +113,27 @@ def tautulli_duration(text: str) -> str:
     if not words or len(words) % 2:
         return str(text)
     seconds = 0
-    for count, unit in zip(words[::2], words[1::2]):
-        unit = unit.removesuffix("s")
+    for count, raw_unit in zip(words[::2], words[1::2], strict=True):
+        unit = raw_unit.removesuffix("s")
         if not count.isdigit() or unit not in _SECONDS:
             return str(text)
         seconds += int(count) * _SECONDS[unit]
     return format_duration(seconds)
 
 
-def top_card(rows, *, days: int, name: Callable[[dict], str], all_time: Optional[str] = None) -> nextcord.Embed:
+def top_card(
+    rows, *, days: int, name: Callable[[dict], str], all_time: Optional[str] = None
+) -> nextcord.Embed:
     """The podium (top three, with what they last watched), then everyone else one line each."""
-    lines = [f"-# Last {plural(days, 'day')} · by watch time", ""]
-    for rank, row in enumerate(rows[:_RANKED], 1):
-        if rank == _PODIUM + 1:
-            lines.append("")
-        watched = format_duration(to_int(row.get("total_duration")))
-        lines.append(f"{rank_prefix(rank)} **{name(row)}** · {watched}")
-        last = _last_watched(row)
-        if last and rank <= _PODIUM:
-            lines.append(f"-# Last watched {_escaped(last)}")
+    lines = [f"-# Last {plural(days, 'day')} · by watch time", "", *_podium_lines(rows, name=name)]
     total = sum(to_int(row.get("total_duration")) for row in rows[:_RANKED])
     embed = card(title="🏆 Top watchers", description="\n".join(lines), colour=Colour.GOLD)
-    embed.set_footer(text=join([
-        f"Together {format_duration(total)}", f"All time {tautulli_duration(all_time)}" if all_time else None,
-    ]))
+    embed.set_footer(
+        text=join([
+            f"Together {format_duration(total)}",
+            f"All time {tautulli_duration(all_time)}" if all_time else None,
+        ])
+    )
     return embed
 
 
@@ -115,18 +143,22 @@ def top_card(rows, *, days: int, name: Callable[[dict], str], all_time: Optional
 def library_line(rows) -> Optional[str]:
     totals = library_totals(rows)
     watched = sum(to_int(row.get("duration")) for row in rows or [])
-    return join([
-        plural(totals["movies"], "movie") if totals["movies"] else None,
-        plural(totals["shows"], "show") if totals["shows"] else None,
-        plural(totals["episodes"], "episode") if totals["episodes"] else None,
-        f"{format_duration(watched)} watched all time" if watched else None,
-    ]) or None
+    return (
+        join([
+            plural(totals["movies"], "movie") if totals["movies"] else None,
+            plural(totals["shows"], "show") if totals["shows"] else None,
+            plural(totals["episodes"], "episode") if totals["episodes"] else None,
+            f"{format_duration(watched)} watched all time" if watched else None,
+        ])
+        or None
+    )
 
 
 def popular_lines(rows, limit: int = 5) -> Optional[str]:
     lines = [
         join([
-            f"`{rank}.` **{_escaped(session_title(row))}**",  # medals are for people (top, shows)
+            # Medals are reserved for people (top, shows).
+            f"`{rank}.` **{_escaped(session_title(row))}**",
             plural(to_int(row.get("total_plays")), "play"),
             plural(to_int(row.get("users_watched")), "person", "people"),
         ])
@@ -158,8 +190,10 @@ _SECTION_KINDS = {"movie": "🎬 Movies", "show": "📺 TV", "artist": "🎵 Mus
 
 def _usage(rows) -> tuple:
     """Plays and seconds watched, summed over top_libraries rows."""
-    return (sum(to_int(row.get("total_plays")) for row in rows),
-            sum(to_int(row.get("total_duration")) for row in rows))
+    return (
+        sum(to_int(row.get("total_plays")) for row in rows),
+        sum(to_int(row.get("total_duration")) for row in rows),
+    )
 
 
 def _usage_line(rows) -> Optional[str]:
@@ -178,41 +212,61 @@ def peak_line(rows) -> Optional[str]:
 
 
 def platform_lines(rows) -> Optional[str]:
-    return "\n".join(
-        f"**{_escaped(row.get('platform'), 40)}** · {plural(to_int(row.get('total_plays')), 'play')}"
-        for row in rows[:_PLATFORMS]
-    ) or None
+    return (
+        "\n".join(
+            f"**{_escaped(row.get('platform'), 40)}** · {plural(to_int(row.get('total_plays')), 'play')}"
+            for row in rows[:_PLATFORMS]
+        )
+        or None
+    )
 
 
 def watch_time_lines(rows) -> Optional[str]:
-    return "\n".join(
-        f"`{rank}.` **{_escaped(session_title(row))}** · {format_duration(to_int(row.get('total_duration')))}"
-        for rank, row in enumerate(rows[:_WATCH_TIME], 1)
-    ) or None
+    return (
+        "\n".join(
+            f"`{rank}.` **{_escaped(session_title(row))}** · "
+            f"{format_duration(to_int(row.get('total_duration')))}"
+            for rank, row in enumerate(rows[:_WATCH_TIME], 1)
+        )
+        or None
+    )
 
 
 def overview_card(stats: dict, libraries, *, days: int, strip) -> nextcord.Embed:
-    """The window at a glance: plays per media type, the top three of each, platforms, the busiest moment."""
+    """The window at a glance: plays per media type, top three of each, platforms, peak streams."""
     by_kind = defaultdict(list)
     for row in stats["top_libraries"]:
         by_kind[row.get("section_type")].append(row)
-    embed = card(title="📊 Server stats", colour=brand_colour(), description=join([
-        f"-# Last {plural(days, 'day')}", _usage_line(stats["top_libraries"]),
-    ], sep="\n"))
+    embed = card(
+        title="📊 Server stats",
+        colour=brand_colour(),
+        description=join(
+            [f"-# Last {plural(days, 'day')}", _usage_line(stats["top_libraries"])], sep="\n"
+        ),
+    )
     for kind, heading in _SECTION_KINDS.items():
         if by_kind[kind]:
             plays, seconds = _usage(by_kind[kind])
-            embed.add_field(name=heading, value=f"{plural(plays, 'play')}\n{format_duration(seconds)}", inline=True)
+            embed.add_field(
+                name=heading,
+                value=f"{plural(plays, 'play')}\n{format_duration(seconds)}",
+                inline=True,
+            )
     movies, shows = stats["popular_movies"], stats["popular_tv"]
     for heading, rows in (("🎬 Top movies", movies), ("📺 Top shows", shows)):
         lines = popular_lines(rows, _TEASER)
         if lines:
             embed.add_field(name=heading, value=truncate(lines, Limits.FIELD_VALUE), inline=False)
     if not (movies or shows):
-        embed.add_field(name="Top titles", value=f"Nothing was watched in the last {plural(days, 'day')}.",
-                        inline=False)
-    for heading, value in (("📱 Platforms", platform_lines(stats["top_platforms"])),
-                           ("📈 Busiest", peak_line(stats["most_concurrent"]))):
+        embed.add_field(
+            name="Top titles",
+            value=f"Nothing was watched in the last {plural(days, 'day')}.",
+            inline=False,
+        )
+    for heading, value in (
+        ("📱 Platforms", platform_lines(stats["top_platforms"])),
+        ("📈 Busiest", peak_line(stats["most_concurrent"])),
+    ):
         if value:
             embed.add_field(name=heading, value=value, inline=True)
     if strip:
@@ -224,27 +278,40 @@ def overview_card(stats: dict, libraries, *, days: int, strip) -> nextcord.Embed
 
 
 def media_card(kind: str, stats: dict, libraries, *, days: int, strip) -> nextcord.Embed:
-    """The movie (kind "movie") or TV ("show") page: the top ten, per-library plays and library totals."""
+    """The movie (kind "movie") or TV ("show") page: top ten, per-library plays and totals."""
     movie = kind == "movie"
     sections = [row for row in stats["top_libraries"] if row.get("section_type") == kind]
     embed = card(
-        title="🎬 Movie stats" if movie else "📺 TV stats", colour=Colour.MOVIE if movie else Colour.TV,
+        title="🎬 Movie stats" if movie else "📺 TV stats",
+        colour=Colour.MOVIE if movie else Colour.TV,
         description=join([f"-# Last {plural(days, 'day')}", _usage_line(sections)], sep="\n"),
     )
     popular = popular_lines(stats["popular_movies" if movie else "popular_tv"], _POPULAR)
-    embed.add_field(name="🔥 Most popular", inline=False, value=truncate(
-        popular or f"Nothing was watched in the last {plural(days, 'day')}.", Limits.FIELD_VALUE))
+    embed.add_field(
+        name="🔥 Most popular",
+        inline=False,
+        value=truncate(
+            popular or f"Nothing was watched in the last {plural(days, 'day')}.", Limits.FIELD_VALUE
+        ),
+    )
     # For movies this is nearly the list above; for TV it's where the binges show.
     watch_time = None if movie else watch_time_lines(stats["top_tv"])
     if watch_time:
-        embed.add_field(name="⏱️ Most watch time", value=truncate(watch_time, Limits.FIELD_VALUE), inline=False)
+        embed.add_field(
+            name="⏱️ Most watch time", value=truncate(watch_time, Limits.FIELD_VALUE), inline=False
+        )
     if len(sections) > 1:
         lines = "\n".join(
-            join([f"**{_escaped(row.get('section_name'), 40)}**", plural(to_int(row.get("total_plays")), "play"),
-                  format_duration(to_int(row.get("total_duration")))])
+            join([
+                f"**{_escaped(row.get('section_name'), 40)}**",
+                plural(to_int(row.get("total_plays")), "play"),
+                format_duration(to_int(row.get("total_duration"))),
+            ])
             for row in sections
         )
-        embed.add_field(name="📚 By library", value=truncate(lines, Limits.FIELD_VALUE), inline=False)
+        embed.add_field(
+            name="📚 By library", value=truncate(lines, Limits.FIELD_VALUE), inline=False
+        )
     if strip:
         embed.set_image(url=strip.url)
     totals = library_line([row for row in libraries if row.get("section_type") == kind])
@@ -254,16 +321,12 @@ def media_card(kind: str, stats: dict, libraries, *, days: int, strip) -> nextco
 
 
 def users_card(rows, *, name: Callable[[dict], str], avatar: Optional[str]) -> nextcord.Embed:
-    """The Users page: all-time watch time and plays per viewer, the top three with what they last watched."""
-    lines = ["-# All time · by watch time", ""]
-    for rank, row in enumerate(rows[:_RANKED], 1):
-        if rank == _PODIUM + 1:
-            lines.append("")
-        lines.append(join([f"{rank_prefix(rank)} **{name(row)}**", format_duration(to_int(row.get("total_duration"))),
-                           plural(to_int(row.get("total_plays")), "play")]))
-        last, when = _last_watched(row), to_int(row.get("last_play"))
-        if last and rank <= _PODIUM:
-            lines.append(join([f"-# Last watched {_escaped(last)}", timestamp(when) if when else None]))
+    """The Users page: all-time watch time and plays per viewer, podium with last watched."""
+    lines = [
+        "-# All time · by watch time",
+        "",
+        *_podium_lines(rows, name=name, include_plays=True, include_last_play=True),
+    ]
     if not rows:
         lines.append("Nobody's watched anything yet.")
     embed = card(title="👥 User stats", description="\n".join(lines), colour=Colour.GOLD)
@@ -301,24 +364,27 @@ class StatsPageButton(nextcord.ui.Button):
 
 
 class StatsView(LoggedView):
-    """Page buttons under the public /plex stats message. Anyone can flip it; the data was fetched once."""
+    """Page buttons under the public /plex stats message. Anyone can flip it; data was fetched once."""
 
     def __init__(self, pages: dict, lazy: Optional[dict] = None, timeout: float = 600):
-        """pages: _PAGE_EMOJI label -> (embed, image or None), in button order.
-        lazy: label -> async () -> (embed, image or None), or None when Tautulli failed. Built on first
-        click, so the slow pages don't hold up the command."""
         super().__init__(timeout=timeout)
-        self.pages = {label: Reply([embed], [strip] if strip else [], view=self)
-                      for label, (embed, strip) in pages.items()}
+        self.pages = {
+            label: Reply([embed], [strip] if strip else [], view=self)
+            for label, (embed, strip) in pages.items()
+        }
         self.lazy: dict[str, Callable[[], Awaitable]] = lazy or {}
-        self.latest = next(iter(pages), None)  # the page clicked last
+        self.latest = next(iter(pages), None)
         for label in [*pages, *self.lazy]:
             self.add_item(StatsPageButton(label))
 
     def show(self, label: str) -> Reply:
         """The page's reply, with its button highlighted."""
         for button in self.children:
-            button.style = nextcord.ButtonStyle.primary if button.label == label else nextcord.ButtonStyle.secondary
+            button.style = (
+                nextcord.ButtonStyle.primary
+                if button.label == label
+                else nextcord.ButtonStyle.secondary
+            )
         return self.pages[label]
 
 
@@ -327,14 +393,18 @@ class StatsView(LoggedView):
 _HISTORY_ROWS = 15
 
 
-def history_card(rows, *, name: Callable[[dict], str], person: Optional[str], strip) -> nextcord.Embed:
+def history_card(
+    rows, *, name: Callable[[dict], str], person: Optional[str], strip
+) -> nextcord.Embed:
     lines = [
-        recent_viewer_line(row, user=name(row), show_user=person is None) for row in rows[:_HISTORY_ROWS]
+        recent_viewer_line(row, user=name(row), show_user=person is None)
+        for row in rows[:_HISTORY_ROWS]
     ]
     embed = card(title="🕘 Watch history", description="\n".join(lines), colour=brand_colour())
     if strip:
         embed.set_image(url=strip.url)
-    embed.set_footer(text=f"Last {plural(len(lines), 'play')}" + ("" if person else " on the server"))
+    suffix = "" if person else " on the server"
+    embed.set_footer(text=f"Last {plural(len(lines), 'play')}{suffix}")
     return embed
 
 
@@ -342,20 +412,20 @@ def history_card(rows, *, name: Callable[[dict], str], person: Optional[str], st
 
 
 def _awards(plays, per_user: dict, name: Callable[[dict], str]) -> list:
-    """One line per award someone earned: most rewatched, night owl, longest day, explorer.
-
-    Only movie and TV plays count, as every song is a play; explorer counts titles as Most active does.
-    """
-    rewatches = Counter()  # (user, movie) -> plays watched to the end
-    night = Counter()  # user -> plays started midnight to 5am, server time
-    day_seconds = Counter()  # (user, server date) -> watch time
-    items = {}
+    """One line per award someone earned: most rewatched, night owl, longest day, explorer."""
+    rewatches: Counter = Counter()  # (user, movie) -> plays watched to the end
+    night: Counter = Counter()  # user -> plays started midnight to 5am, server time
+    day_seconds: Counter = Counter()  # (user, server date) -> watch time
+    items: dict = {}
     for started, row in plays:
-        if row.get("media_type") not in ("movie", "episode"):
+        if row.get("media_type") not in _VIDEO_KINDS:
             continue
         user = plex_username(row)
-        if (row["media_type"] == "movie" and row.get("watched_status") == 1
-                and play_seconds(row) >= FINISHED_MOVIE_SECONDS):
+        if (
+            row["media_type"] == "movie"
+            and row.get("watched_status") == 1
+            and play_seconds(row) >= FINISHED_MOVIE_SECONDS
+        ):
             key = str(row.get("rating_key"))
             rewatches[user, key] += 1
             items.setdefault(key, row)
@@ -366,36 +436,48 @@ def _awards(plays, per_user: dict, name: Callable[[dict], str]) -> list:
     lines = []
     if rewatches and (top := rewatches.most_common(1)[0])[1] >= 2:
         (user, key), count = top
-        lines.append(f"🔁 Most rewatched · **{name(per_user[user]['row'])}** watched "
-                     f"**{_escaped(session_title(items[key]))}** {count} times")
+        lines.append(
+            f"🔁 Most rewatched · **{name(per_user[user]['row'])}** watched "
+            f"**{_escaped(session_title(items[key]))}** {count} times"
+        )
     if night and (top := night.most_common(1)[0])[1] >= 2:
-        lines.append(f"🦉 Night owl · **{name(per_user[top[0]]['row'])}**, {top[1]} plays after midnight")
+        lines.append(
+            f"🦉 Night owl · **{name(per_user[top[0]]['row'])}**, {top[1]} plays after midnight"
+        )
     if day_seconds and (top := day_seconds.most_common(1)[0])[1] >= 3 * 3600:
         (user, day), seconds = top
-        lines.append(f"🛋️ Longest day · **{name(per_user[user]['row'])}**, {format_duration(seconds)} "
-                     f"on {day:%a} {day.day} {day:%b}")
+        lines.append(
+            f"🛋️ Longest day · **{name(per_user[user]['row'])}**, {format_duration(seconds)} "
+            f"on {day:%a} {day.day} {day:%b}"
+        )
     explorer = max(per_user.values(), key=lambda s: len(s["titles"]), default=None)
     if explorer and len(explorer["titles"]) >= 3:
-        lines.append(f"🗺️ Explorer · **{name(explorer['row'])}**, {len(explorer['titles'])} titles")
+        lines.append(
+            f"🗺️ Explorer · **{name(explorer['row'])}**, {len(explorer['titles'])} titles"
+        )
     return lines
 
 
 def hot_summary(plays, recent_items, *, days: int, name: Callable[[dict], str]) -> dict:
     """What's been popular: totals, then each section's lines (empty sections are left out).
 
-    plays: (start in the server's timezone, history row) pairs, as /plex chart's plays give them.
+    Only movie and episode plays count: every song is a play, so music would swamp trending,
+    most active and explorer.
     """
-    history = [row for _started, row in plays]
-    # A recent season or show counts its episodes' plays. Not songs: an album would count every track.
-    plays_by_key = Counter(str(row[key]) for row in history if row.get("media_type") in ("movie", "episode")
-                           for key in ITEM_KEYS if row.get(key))
+    video_plays = [
+        (started, row) for started, row in plays if row.get("media_type") in _VIDEO_KINDS
+    ]
+    history = [row for _started, row in video_plays]
+    plays_by_key = Counter(
+        str(row[key]) for row in history for key in ITEM_KEYS if row.get(key)
+    )
     titles: dict = {}  # show (or movie) key -> {"title", "users", "plays", "row"}
     per_user: dict = defaultdict(lambda: {"plays": 0, "titles": set(), "row": None})
-    episodes = defaultdict(Counter)  # user -> show -> episodes
+    episodes: dict = defaultdict(Counter)  # user -> show -> episodes
     for row in history:
         user = plex_username(row)
-        key = str(row.get("grandparent_rating_key") or row.get("rating_key"))
-        title = row.get("grandparent_title") or row.get("title")
+        key = history_work_key(row)
+        title = history_work_title(row)
         entry = titles.setdefault(key, {"title": title, "users": set(), "plays": 0, "row": row})
         entry["users"].add(user)
         entry["plays"] += 1
@@ -407,48 +489,85 @@ def hot_summary(plays, recent_items, *, days: int, name: Callable[[dict], str]) 
             episodes[user][row["grandparent_title"]] += 1
 
     sections = []
-    trending = sorted((t for t in titles.values() if len(t["users"]) > 1),
-                      key=lambda t: (len(t["users"]), t["plays"]), reverse=True)[:5]
+    trending = sorted(
+        (t for t in titles.values() if len(t["users"]) > 1),
+        key=lambda t: (len(t["users"]), t["plays"]),
+        reverse=True,
+    )[:5]
     if trending:
-        sections.append(("🔥 Trending", [
-            f"**{_escaped(t['title'])}** · {plural(len(t['users']), 'person', 'people')} · {plural(t['plays'], 'play')}"
-            for t in trending
-        ]))
+        sections.append((
+            "🔥 Trending",
+            [
+                f"**{_escaped(t['title'])}** · "
+                f"{plural(len(t['users']), 'person', 'people')} · {plural(t['plays'], 'play')}"
+                for t in trending
+            ],
+        ))
     new_hits = sorted(
-        ((item, plays_by_key[str(item.get("rating_key"))]) for item in recent_items
-         if plays_by_key[str(item.get("rating_key"))]),
-        key=lambda pair: pair[1], reverse=True,
+        (
+            (item, plays_by_key[str(item.get("rating_key"))])
+            for item in recent_items
+            if plays_by_key[str(item.get("rating_key"))]
+        ),
+        key=lambda pair: pair[1],
+        reverse=True,
     )[:5]
     if new_hits:
-        sections.append(("🆕 New and watched", [
-            f"{media_icon(item.get('media_type'))} **{_escaped(session_title(item))}** · {plural(plays, 'play')}"
-            for item, plays in new_hits
-        ]))
+        sections.append((
+            "🆕 New and watched",
+            [
+                f"{media_icon(item.get('media_type'))} **{_escaped(session_title(item))}** · "
+                f"{plural(count, 'play')}"
+                for item, count in new_hits
+            ],
+        ))
     active = sorted(per_user.values(), key=lambda s: s["plays"], reverse=True)[:5]
     if active:
-        sections.append(("🏃 Most active", [
-            f"{rank_prefix(rank)} **{name(s['row'])}** · {plural(s['plays'], 'play')} · "
-            f"{plural(len(s['titles']), 'title')}"
-            for rank, s in enumerate(active, 1)
-        ]))
+        sections.append((
+            "🏃 Most active",
+            [
+                f"{rank_prefix(rank)} **{name(s['row'])}** · {plural(s['plays'], 'play')} · "
+                f"{plural(len(s['titles']), 'title')}"
+                for rank, s in enumerate(active, 1)
+            ],
+        ))
     binges = sorted(
-        ((user, *shows.most_common(1)[0]) for user, shows in episodes.items() if shows.most_common(1)[0][1] >= 5),
-        key=lambda b: b[2], reverse=True,
+        (
+            (user, *shows.most_common(1)[0])
+            for user, shows in episodes.items()
+            if shows.most_common(1)[0][1] >= 5
+        ),
+        key=lambda b: b[2],
+        reverse=True,
     )[:3]
     if binges:
-        sections.append(("🍿 Binge watchers", [
-            f"**{name(per_user[user]['row'])}** binged **{_escaped(show)}** ({count} episodes)"
-            for user, show, count in binges
-        ]))
+        sections.append((
+            "🍿 Binge watchers",
+            [
+                f"**{name(per_user[user]['row'])}** binged **{_escaped(show)}** ({count} episodes)"
+                for user, show, count in binges
+            ],
+        ))
     # By show, for a recent season or episode.
-    recent_keys = {str(item.get("grandparent_rating_key") or item.get("parent_rating_key")
-                       or item.get("rating_key")) for item in recent_items}
-    discoveries = [t for key, t in titles.items() if key in recent_keys and len(t["users"]) == 1 and t["plays"] <= 2][:3]
+    recent_keys = {
+        str(
+            item.get("grandparent_rating_key")
+            or item.get("parent_rating_key")
+            or item.get("rating_key")
+        )
+        for item in recent_items
+    }
+    discoveries = [
+        t
+        for key, t in titles.items()
+        if key in recent_keys and len(t["users"]) == 1 and t["plays"] <= 2
+    ][:3]
     if discoveries:
-        sections.append(("🧭 First to check out", [
-            f"**{name(t['row'])}** tried **{_escaped(t['title'])}**" for t in discoveries
-        ]))
-    awards = _awards(plays, per_user, name)
+        sections.append((
+            "🧭 First to check out",
+            [f"**{name(t['row'])}** tried **{_escaped(t['title'])}**" for t in discoveries],
+        ))
+    awards = _awards(video_plays, per_user, name)
     if awards:
         sections.append(("🏅 Awards", awards))
 
@@ -456,16 +575,21 @@ def hot_summary(plays, recent_items, *, days: int, name: Callable[[dict], str]) 
     movies, shows = kinds.get("movie", 0), kinds.get("episode", 0)
     leader = None
     if movies and shows:
-        leader = (f"Movies lead: {plural(movies, 'movie')} to {plural(shows, 'episode')}" if movies > shows
-                  else f"TV leads: {plural(shows, 'episode')} to {plural(movies, 'movie')}")
+        leader = (
+            f"Movies lead: {plural(movies, 'movie')} to {plural(shows, 'episode')}"
+            if movies > shows
+            else f"TV leads: {plural(shows, 'episode')} to {plural(movies, 'movie')}"
+        )
     return {
         "totals": join([
-            f"**{plural(len(history), 'play')}**", plural(len(per_user), "person", "people"),
-            plural(len(titles), "title"), f"{len(history) / days:.1f} a day",
+            f"**{plural(len(history), 'play')}**",
+            plural(len(per_user), "person", "people"),
+            plural(len(titles), "title"),
+            f"{len(history) / days:.1f} a day",
         ]),
         "sections": sections,
         "leader": leader,
-        "posters": [t["row"] for t in trending] or [row for row in history],
+        "posters": [t["row"] for t in trending] or list(history),
     }
 
 
@@ -473,7 +597,9 @@ def hot_card(summary: dict, *, days: int, strip) -> nextcord.Embed:
     description = join([f"-# Last {plural(days, 'day')}", summary["totals"]], "\n")
     embed = card(title="🔥 What's hot", description=description, colour=Colour.WARNING)
     for heading, lines in summary["sections"]:
-        embed.add_field(name=heading, value=truncate("\n".join(lines), Limits.FIELD_VALUE), inline=False)
+        embed.add_field(
+            name=heading, value=truncate("\n".join(lines), Limits.FIELD_VALUE), inline=False
+        )
     if summary["leader"]:
         embed.set_footer(text=summary["leader"])
     if strip:
@@ -519,8 +645,10 @@ class PlexStats(commands.Cog):
         self,
         interaction: nextcord.Interaction,
         days: int = nextcord.SlashOption(
-            description="How many days back (default 7, unless the server changed it)", required=False,
-            min_value=1, max_value=3650,
+            description="How many days back (default 7, unless the server changed it)",
+            required=False,
+            min_value=1,
+            max_value=3650,
         ),
     ):
         await interaction.response.defer()
@@ -531,10 +659,14 @@ class PlexStats(commands.Cog):
             self.tautulli.get_history({"length": 1}),  # carries the server's all-time watch total
         )
         if ranked is None:
-            await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
+            await service_down("Tautulli").send(
+                interaction, ephemeral=True, replace_placeholder=True
+            )
             return
         if not ranked:
-            await empty_state(f"Nobody's watched anything in the last {plural(days, 'day')}.").send(interaction)
+            await empty_state(
+                f"Nobody's watched anything in the last {plural(days, 'day')}."
+            ).send(interaction)
             return
         all_time = None
         if Tautulli.check_response(history_r):
@@ -550,10 +682,14 @@ class PlexStats(commands.Cog):
 
     async def _ranking(self, days: int) -> Optional[list]:
         """The top watchers by watch time, ignored users left out; None when Tautulli failed."""
-        response = await self.tautulli.get_home_stats(params={
-            "stats_type": "duration", "stat_id": "top_users", "stats_count": str(_RANKED + 10),
-            "time_range": days,
-        })
+        response = await self.tautulli.get_home_stats(
+            params={
+                "stats_type": "duration",
+                "stat_id": "top_users",
+                "stats_count": str(_RANKED + 10),
+                "time_range": days,
+            }
+        )
         rows = self._rows(response)
         if rows is None:
             return None
@@ -568,7 +704,9 @@ class PlexStats(commands.Cog):
                 return
             ranked = await self._ranking(_role_days())
             if ranked is None:
-                logger.warning("Couldn't reach Tautulli to move the top-watcher roles; trying again tomorrow.")
+                logger.warning(
+                    "Couldn't reach Tautulli to move the top-watcher roles; trying again tomorrow."
+                )
                 return
             for guild in self.bot.guilds:
                 await self._assign_top_roles(guild, ranked[:3])
@@ -580,20 +718,23 @@ class PlexStats(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def _assign_top_roles(self, guild: nextcord.Guild, top_rows: list) -> None:
-        """Give the top three their roles (/plexadmin roles). A place without a role, or with one above the
-        bot's own, is skipped."""
+        """Give the top three their roles (/plexadmin roles). A place without a role, or with one
+        above the bot's own, is skipped."""
         roles = [guild.get_role(role_id) if role_id else None for role_id in top_role_ids()]
         out_of_reach = {role for role in roles if role and not guild.me.top_role > role}
         if out_of_reach:
-            logger.warning("Bot role hierarchy too low to manage top user roles: "
-                           f"{', '.join(sorted(role.name for role in out_of_reach))}; skipping their places.")
+            names = ", ".join(sorted(role.name for role in out_of_reach))
+            logger.warning(
+                f"Bot role hierarchy too low to manage top user roles: {names}; "
+                "skipping their places."
+            )
         roles = [None if role in out_of_reach else role for role in roles]
-        managed = list(dict.fromkeys(role for role in roles if role))  # one role may serve several places
+        managed = list(dict.fromkeys(role for role in roles if role))
         if not managed:
             logger.debug("No top roles the bot can hand out; skipping role assignment.")
             return
         winners = {}
-        for row, role in zip(top_rows, roles):
+        for row, role in zip(top_rows, roles, strict=False):
             mapping = UserMappings.get_mapping_by_plex_username(plex_username(row))
             if role and mapping and mapping.get("discord_id"):
                 winners[to_int(mapping["discord_id"])] = role
@@ -623,19 +764,31 @@ class PlexStats(commands.Cog):
         self,
         interaction: nextcord.Interaction,
         days: int = nextcord.SlashOption(
-            description="How many days back (default 30)", required=False, min_value=1, max_value=3650,
+            description="How many days back (default 30)",
+            required=False,
+            min_value=1,
+            max_value=3650,
         ),
     ):
         await interaction.response.defer()
         days = days or to_int(config.get("defaults", "time_range"), 30)
         *responses, libraries_r = await asyncio.gather(
-            *(self.tautulli.get_home_stats(params={"stat_id": stat_id, "time_range": days, **params})
-              for stat_id, params in _STATS.items()),
+            *(
+                self.tautulli.get_home_stats(
+                    params={"stat_id": stat_id, "time_range": days, **params}
+                )
+                for stat_id, params in _STATS.items()
+            ),
             self.tautulli.get_libraries_table(),
         )
-        stats = {stat_id: self._rows(response) for stat_id, response in zip(_STATS, responses)}
+        stats = {
+            stat_id: self._rows(response)
+            for stat_id, response in zip(_STATS, responses, strict=True)
+        }
         if all(rows is None for rows in stats.values()):
-            await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
+            await service_down("Tautulli").send(
+                interaction, ephemeral=True, replace_placeholder=True
+            )
             return
         stats = {stat_id: rows or [] for stat_id, rows in stats.items()}
         libraries = []
@@ -645,20 +798,38 @@ class PlexStats(commands.Cog):
         ignored = ignored_usernames()
         users = [row for row in stats["top_users"] if plex_username(row) not in ignored]
         strips = await asyncio.gather(
-            # The overview's posters are exactly the titles it lists, each kind behind its own divider.
-            fetch_sectioned_strip(self.tautulli, [("MOVIES", Colour.MOVIE, _poster_keys(movies[:_TEASER])),
-                                                  ("TV", Colour.TV, _poster_keys(shows[:_TEASER]))]),
+            fetch_sectioned_strip(
+                self.tautulli,
+                [
+                    ("MOVIES", Colour.MOVIE, _poster_keys(movies[:_TEASER])),
+                    ("TV", Colour.TV, _poster_keys(shows[:_TEASER])),
+                ],
+            ),
             _poster_strip(self.tautulli, movies),
             _poster_strip(self.tautulli, shows),
         )
         charts = self.bot.get_cog("Visualizations")  # the Activity page's chart lives there
-        view = StatsView({
-            "Overview": (overview_card(stats, libraries, days=days, strip=strips[0]), strips[0]),
-            "Movies": (media_card("movie", stats, libraries, days=days, strip=strips[1]), strips[1]),
-            "TV": (media_card("show", stats, libraries, days=days, strip=strips[2]), strips[2]),
-            "Users": (users_card(users, name=self._mention,
-                                 avatar=viewer_avatar(self.bot, users[0]) if users else None), None),
-        }, lazy={"Activity": partial(charts.activity_page, min(days, _ACTIVITY_DAYS))} if charts else None)
+        lazy = (
+            {"Activity": partial(charts.activity_page, min(days, _ACTIVITY_DAYS))}
+            if charts
+            else None
+        )
+        top_avatar = viewer_avatar(self.bot, users[0]) if users else None
+        view = StatsView(
+            {
+                "Overview": (overview_card(stats, libraries, days=days, strip=strips[0]), strips[0]),
+                "Movies": (
+                    media_card("movie", stats, libraries, days=days, strip=strips[1]),
+                    strips[1],
+                ),
+                "TV": (
+                    media_card("show", stats, libraries, days=days, strip=strips[2]),
+                    strips[2],
+                ),
+                "Users": (users_card(users, name=self._mention, avatar=top_avatar), None),
+            },
+            lazy=lazy,
+        )
         view.message = bot_token_handle(interaction, await view.show("Overview").send(interaction))
 
     # --- /plex history -----------------------------------------------------------
@@ -668,7 +839,10 @@ class PlexStats(commands.Cog):
         self,
         interaction: nextcord.Interaction,
         user: str = nextcord.SlashOption(
-            description="Whose history (default: everyone)", required=False, autocomplete=True, max_length=100,
+            description="Whose history (default: everyone)",
+            required=False,
+            autocomplete=True,
+            max_length=100,
         ),
     ):
         await interaction.response.defer()
@@ -681,11 +855,16 @@ class PlexStats(commands.Cog):
             params.update(user_id=person.get("user_id"), length=_HISTORY_ROWS)
         response = await self.tautulli.get_history(params)
         if not Tautulli.check_response(response):
-            await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
+            await service_down("Tautulli").send(
+                interaction, ephemeral=True, replace_placeholder=True
+            )
             return
         ignored = ignored_usernames()
-        rows = [row for row in Tautulli.get_response_data(response, {}).get("data") or []
-                if plex_username(row) not in ignored][:_HISTORY_ROWS]
+        rows = [
+            row
+            for row in Tautulli.get_response_data(response, {}).get("data") or []
+            if plex_username(row) not in ignored
+        ][:_HISTORY_ROWS]
         if not rows:
             who = f"**{self._mention(person)}** hasn't" if person else "Nobody has"
             await empty_state(f"{who} watched anything yet.").send(interaction)
@@ -693,8 +872,10 @@ class PlexStats(commands.Cog):
         strip = await _poster_strip(self.tautulli, rows)
         embed = history_card(rows, name=self._mention, person=person, strip=strip)
         if person:
-            embed.set_author(name=truncate(self._name(person), Limits.AUTHOR),
-                             icon_url=viewer_avatar(self.bot, person) or None)
+            embed.set_author(
+                name=truncate(self._name(person), Limits.AUTHOR),
+                icon_url=viewer_avatar(self.bot, person) or None,
+            )
         await Reply([embed], [strip] if strip else []).send(interaction)
 
     @history.on_autocomplete("user")
@@ -703,33 +884,48 @@ class PlexStats(commands.Cog):
 
     # --- /plex hot ---------------------------------------------------------------
 
-    @plex.subcommand(description="What's been popular lately: trending titles, binges, new hits, awards")
+    @plex.subcommand(
+        description="What's been popular lately: trending titles, binges, new hits, awards"
+    )
     async def hot(
         self,
         interaction: nextcord.Interaction,
         days: int = nextcord.SlashOption(
-            description="How many days back (default 7)", required=False, min_value=1, max_value=365,
+            description="How many days back (default 7)",
+            required=False,
+            min_value=1,
+            max_value=365,
         ),
     ):
         await interaction.response.defer()
         days = days or 7
-        # /plex chart's plays, so both count the same days.
-        plays, recent_r = await asyncio.gather(play_history.plays(self.tautulli, days),
-                                               self.tautulli.get_recently_added(count=50))
+        # Compute window_start once so plays and recently_added share the exact cutoff across midnight.
+        since = await play_history.window_start(self.tautulli, days)
+        plays, recent_r = await asyncio.gather(
+            play_history.plays_between(self.tautulli, since),
+            self.tautulli.get_recently_added(count=50),
+        )
         if plays is None:
-            await service_down("Tautulli").send(interaction, ephemeral=True, replace_placeholder=True)
+            await service_down("Tautulli").send(
+                interaction, ephemeral=True, replace_placeholder=True
+            )
             return
-        if not plays:
-            await empty_state(f"Nobody's watched anything in the last {plural(days, 'day')}.").send(interaction)
+        video_plays = [p for p in plays if p[1].get("media_type") in _VIDEO_KINDS]
+        if not video_plays:
+            await empty_state(
+                f"Nobody's watched anything in the last {plural(days, 'day')}."
+            ).send(interaction)
             return
-        cutoff = (await play_history.window_start(self.tautulli, days)).timestamp()
+        cutoff = since.timestamp()
         recent = []
         if Tautulli.check_response(recent_r):
-            recent = [item for item in (Tautulli.get_response_data(recent_r, {}) or {}).get("recently_added") or []
-                      if to_int(item.get("added_at")) >= cutoff]
-        summary = hot_summary(plays, recent, days=days, name=self._mention)
+            added = (Tautulli.get_response_data(recent_r, {}) or {}).get("recently_added") or []
+            recent = [item for item in added if to_int(item.get("added_at")) >= cutoff]
+        summary = hot_summary(video_plays, recent, days=days, name=self._mention)
         strip = await _poster_strip(self.tautulli, summary["posters"])
-        await Reply([hot_card(summary, days=days, strip=strip)], [strip] if strip else []).send(interaction)
+        await Reply([hot_card(summary, days=days, strip=strip)], [strip] if strip else []).send(
+            interaction
+        )
 
 
 def setup(bot):
