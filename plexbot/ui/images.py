@@ -22,8 +22,15 @@ logger = logging.getLogger("plexbot.ui.images")
 
 MASCOT_DIR = Path(__file__).resolve().parents[2] / "assets" / "mascot"
 MASCOT_SLOTS = (
-    "mascot-wave", "mascot-sleepy", "mascot-server", "mascot-unplugged", "mascot-oops", "mascot-downloading",
-    "mascot-party", "mascot-trophy", "mascot-gift",
+    "mascot-wave",
+    "mascot-sleepy",
+    "mascot-server",
+    "mascot-unplugged",
+    "mascot-oops",
+    "mascot-downloading",
+    "mascot-party",
+    "mascot-trophy",
+    "mascot-gift",
 )
 # A hung image proxy must not hold up a reply; the response goes out without the image.
 IMAGE_TIMEOUT = 8.0
@@ -59,7 +66,12 @@ def mascot(slot: str) -> Optional[Attachment]:
 
 
 async def plex_image(
-    tautulli, key: Optional[str], *, filename: str, width: int = 300, height: int = 450,
+    tautulli,
+    key: Optional[str],
+    *,
+    filename: str,
+    width: int = 300,
+    height: int = 450,
     fallback: Optional[str] = None,
 ) -> Optional[Attachment]:
     """Fetch a Plex image (poster, art, preview frame) through Tautulli's image proxy.
@@ -73,7 +85,7 @@ async def plex_image(
         data = await asyncio.wait_for(
             tautulli.get_image(key, width, height, fallback=fallback), timeout=IMAGE_TIMEOUT
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning(f"Timed out fetching Plex image {key}")
         return None
     return Attachment(filename, data) if data else None
@@ -89,18 +101,23 @@ def poster_key(session: dict) -> Optional[str]:
     return session.get("thumb") or None
 
 
-async def current_frame(tautulli, session: dict, *, filename: str = "frame.jpg") -> Optional[Attachment]:
+def has_preview_frame(session: dict) -> bool:
+    """Whether `session` carries a Plex video preview thumbnail ready to fetch."""
+    return bool(session.get("bif_thumb")) and is_truthy(session.get("indexes"))
+
+
+async def current_frame(
+    tautulli, session: dict, *, filename: str = "frame.jpg"
+) -> Optional[Attachment]:
     """The frame at the viewer's position, from Plex video preview thumbnails, if generated."""
-    key = session.get("bif_thumb")
-    if not key or not is_truthy(session.get("indexes")):
+    if not has_preview_frame(session):
         return None
-    return await plex_image(tautulli, key, filename=filename, width=640, height=360)
+    return await plex_image(tautulli, session["bif_thumb"], filename=filename, width=640, height=360)
 
 
-STRIP_POSTERS = 12  # two rows of six; Discord scales a third row's taller image down, shrinking every poster
+# Two rows of six: Discord scales a third row's taller image down, shrinking every poster.
+STRIP_POSTERS = 12
 _ROW = 6
-
-
 _TILE = (32, 34, 37, 255)  # Discord's dark grey: the "+N" and section tiles
 
 
@@ -129,7 +146,9 @@ def _tiles(posters: Sequence[bytes], height: int) -> List[Image.Image]:
     return tiles
 
 
-def _compose(rows: Sequence[Sequence[Image.Image]], *, filename: str, height: int, gap: int) -> Attachment:
+def _compose(
+    rows: Sequence[Sequence[Image.Image]], *, filename: str, height: int, gap: int
+) -> Attachment:
     """Rows of equal-height tiles, left-aligned, on a transparent canvas."""
     width = max(sum(tile.width for tile in row) + gap * (len(row) - 1) for row in rows)
     canvas = Image.new("RGBA", (width, len(rows) * (height + gap) - gap), (0, 0, 0, 0))
@@ -144,10 +163,14 @@ def _compose(rows: Sequence[Sequence[Image.Image]], *, filename: str, height: in
 
 
 def poster_strip(
-    posters: Sequence[bytes], *, extra: int = 0, filename: str = "posters.png",
-    height: int = 300, gap: int = 8,
+    posters: Sequence[bytes],
+    *,
+    extra: int = 0,
+    filename: str = "posters.png",
+    height: int = 300,
+    gap: int = 8,
 ) -> Optional[Attachment]:
-    """Posters at a common height, in rows of at most six split evenly, plus a "+N" tile when more were left out."""
+    """Posters at a common height, in rows of at most six split evenly, plus a "+N" tile."""
     tiles = _tiles(posters, height)
     if not tiles:
         return None
@@ -155,12 +178,17 @@ def poster_strip(
         tile = Image.new("RGBA", (round(height * 2 / 3), height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(tile)
         draw.rounded_rectangle((0, 0, tile.width - 1, height - 1), radius=16, fill=_TILE)
-        draw.text((tile.width / 2, height / 2), f"+{extra}", font=ImageFont.load_default(size=height // 5),
-                  fill=(255, 255, 255, 255), anchor="mm")
+        draw.text(
+            (tile.width / 2, height / 2),
+            f"+{extra}",
+            font=ImageFont.load_default(size=height // 5),
+            fill=(255, 255, 255, 255),
+            anchor="mm",
+        )
         tiles.append(tile)
 
     per_row = math.ceil(len(tiles) / math.ceil(len(tiles) / _ROW))  # 7 tiles -> 4 + 3, not 6 + 1
-    rows = [tiles[i:i + per_row] for i in range(0, len(tiles), per_row)]
+    rows = [tiles[i : i + per_row] for i in range(0, len(tiles), per_row)]
     return _compose(rows, filename=filename, height=height, gap=gap)
 
 
@@ -171,12 +199,20 @@ def section_tile(heading: str, colour: int, height: int = 300) -> Image.Image:
     tile = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(tile)
     draw.rounded_rectangle((0, 0, width - 1, height - 1), radius=16, fill=_TILE, outline=rgb, width=5)
-    draw.text((width / 2, height * 0.40), "TOP", font=ImageFont.load_default(size=height // 10), fill=rgb,
-              anchor="mm")
+    draw.text(
+        (width / 2, height * 0.40), "TOP", font=ImageFont.load_default(size=height // 10),
+        fill=rgb, anchor="mm",
+    )
     heading_font = ImageFont.load_default(size=height // 7)
-    while heading_font.getlength(heading) > width * 0.85:  # a long heading shrinks to fit the tile
+    while heading_font.getlength(heading) > width * 0.85:  # shrink long headings to fit the tile
         heading_font = ImageFont.load_default(size=heading_font.size - 2)
-    draw.text((width / 2, height * 0.55), heading, font=heading_font, fill=(255, 255, 255, 255), anchor="mm")
+    draw.text(
+        (width / 2, height * 0.55),
+        heading,
+        font=heading_font,
+        fill=(255, 255, 255, 255),
+        anchor="mm",
+    )
     # An arrow pointing along the row (drawn: the built-in font has no arrow glyph).
     y, half = height * 0.71, height / 30
     draw.line((width * 0.38, y, width * 0.58, y), fill=rgb, width=max(2, height // 60))
@@ -185,11 +221,13 @@ def section_tile(heading: str, colour: int, height: int = 300) -> Image.Image:
 
 
 def sectioned_strip(
-    sections: Sequence[Tuple[str, int, Sequence[bytes]]], *, filename: str = "posters.png",
-    height: int = 300, gap: int = 8,
+    sections: Sequence[Tuple[str, int, Sequence[bytes]]],
+    *,
+    filename: str = "posters.png",
+    height: int = 300,
+    gap: int = 8,
 ) -> Optional[Attachment]:
-    """A row per (heading, colour, posters) section: its section_tile, then its posters. Sections with no
-    readable poster are left out."""
+    """A row per (heading, colour, posters) section: its section_tile, then its posters."""
     rows = []
     for heading, colour, posters in sections:
         tiles = _tiles(posters, height)
@@ -199,27 +237,35 @@ def sectioned_strip(
 
 
 async def _fetch_posters(tautulli, keys: Sequence[Optional[str]]) -> List[bytes]:
-    posters = await asyncio.gather(*(
-        plex_image(tautulli, key, filename=f"poster-{i}.jpg", width=200, height=300) for i, key in enumerate(keys)
-    ))
+    posters = await asyncio.gather(
+        *(
+            plex_image(tautulli, key, filename=f"poster-{i}.jpg", width=200, height=300)
+            for i, key in enumerate(keys)
+        )
+    )
     return [p.data for p in posters if p]
 
 
-async def fetch_poster_strip(tautulli, keys: Sequence[Optional[str]], *, extra: int = 0) -> Optional[Attachment]:
-    """The poster strip for the first STRIP_POSTERS image keys (missing posters are left out), drawn
-    in a worker thread so it never blocks the bot; None when no poster could be fetched."""
+async def fetch_poster_strip(
+    tautulli, keys: Sequence[Optional[str]], *, extra: int = 0
+) -> Optional[Attachment]:
+    """The poster strip for the first STRIP_POSTERS keys, drawn in a worker thread; None if empty."""
     posters = await _fetch_posters(tautulli, keys[:STRIP_POSTERS])
     return await asyncio.to_thread(poster_strip, posters, extra=extra)
 
 
-async def fetch_sectioned_strip(tautulli, sections: Sequence[Tuple[str, int, Sequence[Optional[str]]]]
-                                ) -> Optional[Attachment]:
-    """sectioned_strip for (heading, colour, image keys) sections, fetched together and drawn in a worker
-    thread; None when no poster could be fetched."""
-    fetched = await asyncio.gather(*(_fetch_posters(tautulli, keys) for _heading, _colour, keys in sections))
-    return await asyncio.to_thread(
-        sectioned_strip, [(heading, colour, posters) for (heading, colour, _keys), posters in zip(sections, fetched)]
+async def fetch_sectioned_strip(
+    tautulli, sections: Sequence[Tuple[str, int, Sequence[Optional[str]]]]
+) -> Optional[Attachment]:
+    """sectioned_strip for (heading, colour, keys) sections, fetched together and drawn off-loop."""
+    fetched = await asyncio.gather(
+        *(_fetch_posters(tautulli, keys) for _heading, _colour, keys in sections)
     )
+    built = [
+        (heading, colour, posters)
+        for (heading, colour, _keys), posters in zip(sections, fetched, strict=True)
+    ]
+    return await asyncio.to_thread(sectioned_strip, built)
 
 
 def dominant_colour(data: bytes) -> Optional[int]:

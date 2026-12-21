@@ -2,11 +2,16 @@
 
 import io
 from types import SimpleNamespace
+from typing import ClassVar
 
 from PIL import Image
 
 from plexbot.cogs.media_commands import (
-    downloads_card, recent_line, split_torrents, title_choices, torrent_block,
+    downloads_card,
+    recent_line,
+    split_torrents,
+    title_choices,
+    torrent_block,
 )
 from plexbot.media_details import watch_stats
 from plexbot.ui.cards import item_choices, media_card, media_facts, runtime, session_title
@@ -14,18 +19,38 @@ from plexbot.ui.images import Attachment
 from plexbot.ui.theme import Colour
 
 MATRIX = {
-    "rating_key": "101", "media_type": "movie", "title": "The Matrix", "year": "1999",
-    "summary": "A hacker learns the *truth*.", "tagline": "Welcome to the Real World.",
-    "content_rating": "R", "duration": "8160000", "genres": ["Action", "science fiction", "Thriller", "Cyberpunk"],
-    "audience_rating": "8.7", "directors": ["Lana Wachowski", "Lilly Wachowski"],
+    "rating_key": "101",
+    "media_type": "movie",
+    "title": "The Matrix",
+    "year": "1999",
+    "summary": "A hacker learns the *truth*.",
+    "tagline": "Welcome to the Real World.",
+    "content_rating": "R",
+    "duration": "8160000",
+    "genres": ["Action", "science fiction", "Thriller", "Cyberpunk"],
+    "audience_rating": "8.7",
+    "directors": ["Lana Wachowski", "Lilly Wachowski"],
     "actors": ["Keanu Reeves", "Laurence Fishburne", "Carrie-Anne Moss", "Hugo Weaving"],
 }
 EPISODE = {
-    "rating_key": "202", "media_type": "episode", "title": "Hello, Ms. Cobel", "grandparent_title": "Severance",
-    "parent_media_index": "1", "media_index": "2", "duration": "3000000", "originally_available_at": "2022-02-18",
+    "rating_key": "202",
+    "media_type": "episode",
+    "title": "Hello, Ms. Cobel",
+    "grandparent_title": "Severance",
+    "parent_media_index": "1",
+    "media_index": "2",
+    "duration": "3000000",
+    "originally_available_at": "2022-02-18",
 }
-SHOW = {"rating_key": "200", "media_type": "show", "title": "Severance", "year": "2022", "children_count": "19",
-        "duration": "3000000", "rating": "0"}
+SHOW = {
+    "rating_key": "200",
+    "media_type": "show",
+    "title": "Severance",
+    "year": "2022",
+    "children_count": "19",
+    "duration": "3000000",
+    "rating": "0",
+}
 SEASON = {"rating_key": "201", "media_type": "season", "title": "Season 2", "parent_title": "Severance"}
 
 
@@ -75,16 +100,23 @@ class TestMediaCard:
 
 
 class TestWatchStats:
-    TIME = [{"query_days": 1, "total_time": 0, "total_plays": 0},
-            {"query_days": 0, "total_time": 66_000, "total_plays": 16}]
-    USERS = [{"username": "bob", "friendly_name": "_Bob_", "total_plays": 2},
-             {"username": "alice", "friendly_name": "Alice", "total_plays": 5},
-             {"username": "mallory", "friendly_name": "Mallory", "total_plays": 9},
-             {"username": "zed", "friendly_name": "Zed", "total_plays": 0}]
+    TIME: ClassVar[list[dict]] = [
+        {"query_days": 1, "total_time": 0, "total_plays": 0},
+        {"query_days": 0, "total_time": 66_000, "total_plays": 16},
+    ]
+    USERS: ClassVar[list[dict]] = [
+        {"username": "bob", "friendly_name": "_Bob_", "total_plays": 2},
+        {"username": "alice", "friendly_name": "Alice", "total_plays": 5},
+        {"username": "mallory", "friendly_name": "Mallory", "total_plays": 9},
+        {"username": "zed", "friendly_name": "Zed", "total_plays": 0},
+    ]
 
     def test_plays_time_and_top_viewers_without_ignored(self):
         text = watch_stats(self.USERS, self.TIME, lambda row: row["friendly_name"], {"mallory"})
-        assert text == "▶ **16 plays** · 18h 20m watched\n-# Watched most by **Alice** (5), **\\_Bob\\_** (2)"
+        expected = (
+            "▶ **16 plays** · 18h 20m watched\n-# Watched most by **Alice** (5), **\\_Bob\\_** (2)"
+        )
+        assert text == expected
 
     def test_unwatched(self):
         assert watch_stats([], [], str, set()) == "-# Nobody's watched this yet."
@@ -97,7 +129,10 @@ class TestWatchStats:
 
 class TestRecent:
     def test_lines(self):
-        assert recent_line(dict(MATRIX, added_at="1760000000")) == "🎬 **The Matrix (1999)** · added <t:1760000000:R>"
+        assert (
+            recent_line(dict(MATRIX, added_at="1760000000"))
+            == "🎬 **The Matrix (1999)** · added <t:1760000000:R>"
+        )
         assert recent_line(SEASON) == "📺 **Severance · Season 2**"
 
     def test_choices_unique_and_capped(self):
@@ -116,12 +151,25 @@ class TestRecent:
         assert all(len(label) <= 100 for label in choices)
 
     def test_title_choices_carry_rating_keys(self):
-        assert title_choices([MATRIX, SHOW]) == {"The Matrix (1999)": "key:101", "Severance (2022)": "key:200"}
+        assert title_choices([MATRIX, SHOW]) == {
+            "The Matrix (1999)": "key:101",
+            "Severance (2022)": "key:200",
+        }
 
 
-def _torrent(name, progress, dlspeed, state="downloading", seeds=5, paused=False, eta=600, size=2_000_000_000):
-    return SimpleNamespace(name=name, progress=progress, dlspeed=dlspeed, state=state, num_seeds=seeds, eta=eta,
-                           size=size, state_enum=SimpleNamespace(is_paused=paused))
+def _torrent(
+    name, progress, dlspeed, state="downloading", seeds=5, paused=False, eta=600, size=2_000_000_000
+):
+    return SimpleNamespace(
+        name=name,
+        progress=progress,
+        dlspeed=dlspeed,
+        state=state,
+        num_seeds=seeds,
+        eta=eta,
+        size=size,
+        state_enum=SimpleNamespace(is_paused=paused),
+    )
 
 
 class TestDownloads:

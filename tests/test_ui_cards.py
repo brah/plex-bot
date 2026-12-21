@@ -3,8 +3,14 @@
 from datetime import datetime, timezone
 
 from fakes import EPISODE_PAUSED, LIVE_TV, MARKDOWN_TITLE, MOVIE_PLAYING, TRACK_PLAYING, many_sessions
+
 from plexbot.ui.cards import (
-    plex_web_link, session_lines, session_title, session_user, stream_detail, stream_overview,
+    plex_web_link,
+    session_lines,
+    session_title,
+    session_user,
+    stream_detail,
+    stream_overview,
 )
 from plexbot.ui.images import Attachment
 from plexbot.ui.theme import Colour, Limits

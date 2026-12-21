@@ -6,10 +6,15 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
-
 from fakes import FakeRadarr, FakeSonarr, FakeTautulli, FakeTMDB, Recorder, build_upcoming_bot, interaction
+
 from plexbot.cogs.upcoming import (
-    Upcoming, _row_order, radarr_rows, sonarr_rows, upcoming_card, upcoming_rows,
+    Upcoming,
+    _row_order,
+    radarr_rows,
+    sonarr_rows,
+    upcoming_card,
+    upcoming_rows,
 )
 from plexbot.ui.theme import Limits
 
@@ -32,7 +37,13 @@ def _entry(air_date, season=1, episode=1, name=None, status="Returning Series"):
 
 
 def test_upcoming_rows_window_and_order():
-    shows = [_show("1", "b", 1), _show("2", "A", 2), _show("3", "C", 3), _show("4", "D", 4), _show("5", "E", 5)]
+    shows = [
+        _show("1", "b", 1),
+        _show("2", "A", 2),
+        _show("3", "C", 3),
+        _show("4", "D", 4),
+        _show("5", "E", 5),
+    ]
     entries = {1: _entry("2026-10-22"), 2: _entry("2026-10-22"), 3: _entry("2026-10-28"),
                4: _entry("2026-10-29"), 5: _entry("2026-10-21")}
     rows = upcoming_rows(shows, entries, TODAY)
@@ -41,14 +52,23 @@ def test_upcoming_rows_window_and_order():
 
 
 def test_upcoming_rows_skip_bad_dates():
-    shows = [_show("1", "No next", 1), _show("2", "No date", 2), _show("3", "TBA", 3), _show("4", "Unasked", 4)]
+    shows = [
+        _show("1", "No next", 1),
+        _show("2", "No date", 2),
+        _show("3", "TBA", 3),
+        _show("4", "Unasked", 4),
+    ]
     entries = {1: _entry(False), 2: _entry(None), 3: _entry("TBA")}
     assert upcoming_rows(shows, entries, TODAY) == []
 
 
 def test_upcoming_card_groups_by_day():
     rows = [
-        (TODAY, _show("200", "Severance", 1), {"season_number": 2, "episode_number": 5, "name": "Trojan's Horse"}),
+        (
+            TODAY,
+            _show("200", "Severance", 1),
+            {"season_number": 2, "episode_number": 5, "name": "Trojan's Horse"},
+        ),
         (TODAY + timedelta(days=1), _show("201", "**Bold**", 2), {"season_number": 1, "episode_number": 1}),
     ]
     embed = upcoming_card(rows, TODAY, "srv1").embeds[0]
@@ -72,15 +92,19 @@ def test_upcoming_card_truncates():
 
 def _cog(tmdb):
     async def run():
-        bot, cog = build_upcoming_bot(FakeTautulli([]), tmdb)
+        _bot, cog = build_upcoming_bot(FakeTautulli([]), tmdb)
         return cog
 
     return asyncio.run(run())
 
 
 def test_refresh_skips_finished_and_fresh():
-    tmdb = FakeTMDB(shows={1: {"status": "Returning Series", "next_episode_to_air": {"air_date": "2026-10-23"}},
-                           2: {"status": "Ended", "next_episode_to_air": None}})
+    tmdb = FakeTMDB(
+        shows={
+            1: {"status": "Returning Series", "next_episode_to_air": {"air_date": "2026-10-23"}},
+            2: {"status": "Ended", "next_episode_to_air": None},
+        }
+    )
     cog = _cog(tmdb)
     shows = [_show("1", "Running", 1), _show("2", "Over", 2)]
 
@@ -150,7 +174,7 @@ def test_registered_in_help():
     from plexbot.cogs.utility_commands import collect_help_entries
 
     async def run():
-        bot, cog = build_upcoming_bot(FakeTautulli([]), None)
+        bot, _cog = build_upcoming_bot(FakeTautulli([]), None)
         return {entry.usage: entry.category for entry in collect_help_entries(bot)}
 
     assert asyncio.run(run())["/plex upcoming"] == "library"
@@ -182,7 +206,7 @@ def test_warm_up_waits_for_the_media_cache_then_asks_tmdb():
     tmdb = FakeTMDB(shows={1: {"status": "Ended"}})
 
     async def run():
-        bot, cog = build_upcoming_bot(FakeTautulli([]), tmdb, [_show("1", "Severance", 1)])
+        _bot, cog = build_upcoming_bot(FakeTautulli([]), tmdb, [_show("1", "Severance", 1)])
         filled = asyncio.Event()
         cog.media_cache._refresh = asyncio.create_task(filled.wait())  # the startup fill, still running
         cog.start_warm_up()
@@ -201,7 +225,7 @@ def test_unloading_stops_a_refresh():
             await asyncio.sleep(60)
 
     async def run():
-        bot, cog = build_upcoming_bot(FakeTautulli([]), SlowTMDB(), [_show("1", "Severance", 1)])
+        _bot, cog = build_upcoming_bot(FakeTautulli([]), SlowTMDB(), [_show("1", "Severance", 1)])
         cog.start_warm_up()
         await asyncio.sleep(0.01)
         task = cog._refreshing
@@ -299,7 +323,9 @@ def test_no_tmdb_warm_up_with_sonarr():
     tmdb = FakeTMDB(shows={1: {"status": "Ended"}})
 
     async def run():
-        bot, cog = build_upcoming_bot(FakeTautulli([]), tmdb, [_show("1", "Severance", 1)], FakeSonarr())
+        _bot, cog = build_upcoming_bot(
+            FakeTautulli([]), tmdb, [_show("1", "Severance", 1)], FakeSonarr()
+        )
         cog.start_warm_up()
         await asyncio.sleep(0.01)
         return cog._refreshing

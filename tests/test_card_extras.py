@@ -4,11 +4,18 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
-
 from fakes import (
-    MESSAGE_ID, FakeTautulli, FakeTMDB, Recorder, build_media_bot, component_payload, interaction,
-    patch_images, settle,
+    MESSAGE_ID,
+    FakeTautulli,
+    FakeTMDB,
+    Recorder,
+    build_media_bot,
+    component_payload,
+    interaction,
+    patch_images,
+    settle,
 )
+
 from plexbot import utilities
 
 TRAILER = {"site": "YouTube", "type": "Trailer", "key": "abc", "official": True,
@@ -16,17 +23,55 @@ TRAILER = {"site": "YouTube", "type": "Trailer", "key": "abc", "official": True,
 MOVIE = {"rating_key": "1", "media_type": "movie", "title": "Spirited Away", "year": "2001",
          "guids": ["imdb://tt0245429", "tmdb://10"]}
 SHOW = {"rating_key": "20", "media_type": "show", "title": "Severance", "year": "2022", "guids": ["tmdb://20"]}
-EPISODE = {"rating_key": "21", "media_type": "episode", "title": "Hello, Ms. Cobel", "grandparent_title": "Severance",
-           "parent_media_index": "1", "media_index": "2", "guids": ["tmdb://999"],
-           "parent_rating_key": "22", "grandparent_rating_key": "20"}
-SEASON = {"rating_key": "22", "media_type": "season", "title": "Season 1", "parent_title": "Severance",
-          "guids": ["tmdb://888"], "parent_rating_key": "20"}
+EPISODE = {
+    "rating_key": "21",
+    "media_type": "episode",
+    "title": "Hello, Ms. Cobel",
+    "grandparent_title": "Severance",
+    "parent_media_index": "1",
+    "media_index": "2",
+    "guids": ["tmdb://999"],
+    "parent_rating_key": "22",
+    "grandparent_rating_key": "20",
+}
+SEASON = {
+    "rating_key": "22",
+    "media_type": "season",
+    "title": "Season 1",
+    "parent_title": "Severance",
+    "guids": ["tmdb://888"],
+    "parent_rating_key": "20",
+}
 CACHE = [
-    {"rating_key": "1", "media_type": "movie", "title": "Spirited Away", "year": "2001", "tmdb_id": 10,
-     "genres": ["animation"]},
-    {"rating_key": "11", "media_type": "movie", "title": "My Neighbor Totoro", "year": "1988", "tmdb_id": 11},
-    {"rating_key": "12", "media_type": "movie", "title": "Princess Mononoke", "year": "1997", "tmdb_id": 12},
-    {"rating_key": "13", "media_type": "show", "title": "Spirited, the show", "year": "2020", "tmdb_id": 13},
+    {
+        "rating_key": "1",
+        "media_type": "movie",
+        "title": "Spirited Away",
+        "year": "2001",
+        "tmdb_id": 10,
+        "genres": ["animation"],
+    },
+    {
+        "rating_key": "11",
+        "media_type": "movie",
+        "title": "My Neighbor Totoro",
+        "year": "1988",
+        "tmdb_id": 11,
+    },
+    {
+        "rating_key": "12",
+        "media_type": "movie",
+        "title": "Princess Mononoke",
+        "year": "1997",
+        "tmdb_id": 12,
+    },
+    {
+        "rating_key": "13",
+        "media_type": "show",
+        "title": "Spirited, the show",
+        "year": "2020",
+        "tmdb_id": 13,
+    },
     {"rating_key": "20", "media_type": "show", "title": "Severance", "year": "2022", "tmdb_id": 77},
 ]
 MOVIE_TMDB = {
@@ -42,7 +87,7 @@ def _tomorrow() -> str:
 
 @pytest.fixture(autouse=True)
 def no_mappings(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(lambda: []))
+    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(list))
     patch_images(monkeypatch)
 
 
@@ -60,7 +105,7 @@ def _tmdb(**kwargs):
 
 def _run(coro_fn, tmdb=None, items=CACHE):
     async def run():
-        bot, cog = build_media_bot(_tautulli(), items, tmdb=tmdb)
+        _bot, cog = build_media_bot(_tautulli(), items, tmdb=tmdb)
         return await coro_fn(cog.details)
 
     return asyncio.run(run())
@@ -76,7 +121,8 @@ def test_movie_extras():
 def test_similar_capped_at_ten():
     many = [{"rating_key": str(100 + i), "media_type": "movie", "title": f"Film {i}", "tmdb_id": 100 + i}
             for i in range(15)]
-    tmdb = FakeTMDB(titles={("movie", 10): {"recommendations": {"results": [{"id": 100 + i} for i in range(15)]}}})
+    results = [{"id": 100 + i} for i in range(15)]
+    tmdb = FakeTMDB(titles={("movie", 10): {"recommendations": {"results": results}}})
     extras = _run(lambda details: details.tmdb_extras(MOVIE), tmdb, items=CACHE + many)
     assert len(extras.similar) == 10
 

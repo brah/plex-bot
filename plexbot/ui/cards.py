@@ -8,7 +8,18 @@ import nextcord
 from nextcord.utils import escape_markdown
 
 from plexbot.ui.embeds import card, set_image, set_thumbnail
-from plexbot.ui.format import day_label, format_ms, join, plural, progress_bar, timestamp, to_int, truncate
+from plexbot.ui.format import (
+    day_label,
+    fit_blocks,
+    format_ms,
+    join,
+    plural,
+    progress_bar,
+    timestamp,
+    to_int,
+    truncate,
+    unique_choices,
+)
 from plexbot.ui.images import Attachment, dominant_colour
 from plexbot.ui.theme import Colour, Emoji, Limits, media_colour
 
@@ -19,7 +30,12 @@ _LOCATIONS = {"lan": "Local", "wan": "Remote", "cellular": "Mobile data"}
 
 
 def session_user(session: dict) -> str:
-    return session.get("friendly_name") or session.get("username") or session.get("user") or "Unknown"
+    return (
+        session.get("friendly_name")
+        or session.get("username")
+        or session.get("user")
+        or "Unknown"
+    )
 
 
 def session_title(session: dict) -> str:
@@ -41,12 +57,22 @@ def session_title(session: dict) -> str:
 
 
 _MEDIA_ICONS = {
-    "movie": "\U0001F3AC", "show": "\U0001F4FA", "season": "\U0001F4FA", "episode": "\U0001F4FA",
-    "artist": "\U0001F3B5", "album": "\U0001F3B5", "track": "\U0001F3B5",
+    "movie": "\U0001f3ac",
+    "show": "\U0001f4fa",
+    "season": "\U0001f4fa",
+    "episode": "\U0001f4fa",
+    "artist": "\U0001f3b5",
+    "album": "\U0001f3b5",
+    "track": "\U0001f3b5",
 }
 _MEDIA_NAMES = {
-    "movie": "Movie", "show": "TV show", "season": "Season", "episode": "Episode",
-    "artist": "Artist", "album": "Album", "track": "Track",
+    "movie": "Movie",
+    "show": "TV show",
+    "season": "Season",
+    "episode": "Episode",
+    "artist": "Artist",
+    "album": "Album",
+    "track": "Track",
 }
 _FINISHED_PERCENT = 90  # below this, a play reads as "stopped at 45%"
 
@@ -70,7 +96,9 @@ def _plex_name(row: dict) -> str:
     return escape_markdown(session_user(row))
 
 
-def recent_viewer_line(row: dict, *, user: Optional[str] = None, show_user: bool = True) -> str:
+def recent_viewer_line(
+    row: dict, *, user: Optional[str] = None, show_user: bool = True
+) -> str:
     """One past play (a Tautulli history row): who, what, how far, where, when.
 
     user: the name to show, ready for embed text (e.g. their Discord @mention); show_user=False
@@ -120,12 +148,17 @@ def session_lines(session: dict, *, name: Callable[[dict], str] = _plex_name) ->
     icon = _STATE_ICONS.get(_state(session), Emoji.BULLET)
     user = name(session)
     title = escape_markdown(session_title(session))
-    quality = join([
-        session.get("stream_video_full_resolution"),
-        _decision(session.get("transcode_decision")),
-    ], " ")
+    quality = join(
+        [
+            session.get("stream_video_full_resolution"),
+            _decision(session.get("transcode_decision")),
+        ],
+        " ",
+    )
     # Viewers name their own devices, so a name could carry Discord formatting or a link.
-    device = escape_markdown(session.get("player") or session.get("product") or session.get("platform") or "")
+    device = escape_markdown(
+        session.get("player") or session.get("product") or session.get("platform") or ""
+    )
     details = join([_progress(session), quality, device])
     return f"{icon} **{user}** · {title}" + (f"\n{details}" if details else "")
 
@@ -134,24 +167,31 @@ def _state_colour(sessions: Sequence[dict]) -> int:
     return Colour.PLAYING if any(_state(s) == "playing" for s in sessions) else Colour.WARNING
 
 
-def stream_overview(sessions: Sequence[dict], *, bandwidth_kbps: int, strip: Optional[Attachment],
-                    updated: datetime, name: Callable[[dict], str] = _plex_name) -> nextcord.Embed:
+def stream_overview(
+    sessions: Sequence[dict],
+    *,
+    bandwidth_kbps: int,
+    strip: Optional[Attachment],
+    updated: datetime,
+    name: Callable[[dict], str] = _plex_name,
+) -> nextcord.Embed:
     header = join([
         f"**{plural(len(sessions), 'stream')}**",
         f"{bandwidth_kbps / 1000:.1f} Mbps" if bandwidth_kbps else None,
         f"updated {timestamp(updated)}",
     ])
-    blocks = [header]
-    used = len(header)
-    reserve = 40  # room for the "...and N more" line
-    for index, session in enumerate(sessions):
-        block = session_lines(session, name=name)
-        if used + 2 + len(block) > Limits.DESCRIPTION - reserve:
-            blocks.append(f"…and {plural(len(sessions) - index, 'more stream')}")
-            break
-        blocks.append(block)
-        used += 2 + len(block)
-    embed = card(title="Now playing", description="\n\n".join(blocks), colour=_state_colour(sessions))
+    body = fit_blocks(
+        [session_lines(session, name=name) for session in sessions],
+        Limits.DESCRIPTION - 40,
+        lambda rest: f"…and {plural(rest, 'more stream')}",
+        sep="\n\n",
+        used=len(header),
+    )
+    embed = card(
+        title="Now playing",
+        description="\n\n".join([header, *body]),
+        colour=_state_colour(sessions),
+    )
     set_image(embed, strip)
     embed.set_footer(text="Pick a stream below for the details")
     return embed
@@ -190,13 +230,21 @@ def _subtitle_line(session: dict) -> Optional[str]:
     return "**Subtitles** " + join([label, decision])
 
 
-def stream_detail(session: dict, *, avatar_url: Optional[str], link: Optional[str],
-                  frame: Optional[Attachment], poster: Optional[Attachment],
-                  now: datetime) -> nextcord.Embed:
+def stream_detail(
+    session: dict,
+    *,
+    avatar_url: Optional[str],
+    link: Optional[str],
+    frame: Optional[Attachment],
+    poster: Optional[Attachment],
+    now: datetime,
+) -> nextcord.Embed:
     """The private per-stream card. Never includes the viewer's IP address or location."""
     state = _state(session)
     embed = card(title=session_title(session), url=link, colour=_state_colour([session]))
-    embed.set_author(name=truncate(session_user(session), Limits.AUTHOR), icon_url=avatar_url or None)
+    embed.set_author(
+        name=truncate(session_user(session), Limits.AUTHOR), icon_url=avatar_url or None
+    )
 
     progress = _progress(session)
     offset, duration = to_int(session.get("view_offset")), to_int(session.get("duration"))
@@ -205,20 +253,24 @@ def stream_detail(session: dict, *, avatar_url: Optional[str], link: Optional[st
     elif state == "playing" and duration > offset:
         ends = now + timedelta(milliseconds=duration - offset)
         progress = join([progress, f"Ends {timestamp(ends, 't')}"], "\n")
-    embed.add_field(name="Progress", value=truncate(progress or "Unknown", Limits.FIELD_VALUE),
-                    inline=False)
+    embed.add_field(
+        name="Progress", value=truncate(progress or "Unknown", Limits.FIELD_VALUE), inline=False
+    )
 
     stream = join([_video_line(session), _audio_line(session), _subtitle_line(session)], "\n")
     if stream:
         embed.add_field(name="Stream", value=truncate(stream, Limits.FIELD_VALUE), inline=False)
 
     bandwidth = to_int(session.get("bandwidth"))
-    player = join([
-        escape_markdown(join([session.get("player"), session.get("product")])),
-        escape_markdown(session.get("platform") or ""),
-        _LOCATIONS.get(str(session.get("location") or "").lower()),
-        f"{bandwidth / 1000:.1f} Mbps" if bandwidth else None,
-    ], "\n")
+    player = join(
+        [
+            escape_markdown(join([session.get("player"), session.get("product")])),
+            escape_markdown(session.get("platform") or ""),
+            _LOCATIONS.get(str(session.get("location") or "").lower()),
+            f"{bandwidth / 1000:.1f} Mbps" if bandwidth else None,
+        ],
+        "\n",
+    )
     if player:
         embed.add_field(name="Player", value=truncate(player, Limits.FIELD_VALUE), inline=False)
 
@@ -274,7 +326,8 @@ def genre_label(name) -> str:
 def media_facts(item: dict) -> str:
     """One line of facts: "R · 2h 16m · Action, Science Fiction · ⭐ 8.7"."""
     media_type = item.get("media_type")
-    episodes = to_int(item.get("children_count"))  # Tautulli fills a show's children_count from Plex's leafCount
+    # Tautulli fills a show's children_count from Plex's leafCount (episodes).
+    episodes = to_int(item.get("children_count"))
     aired = _air_date(item.get("originally_available_at")) if media_type == "episode" else None
     return join([
         item.get("content_rating"),
@@ -296,21 +349,15 @@ def _credits(item: dict) -> Optional[str]:
 
 def item_choices(entries) -> dict:
     """{label: rating_key} for a dropdown of titles (unique keys, at most 25)."""
-    choices, seen = {}, set()
+    seen = set()
+    pairs = []
     for entry in entries:
         key = str(entry.get("rating_key") or "")
         if not key or key in seen:
             continue
         seen.add(key)
-        base = truncate(session_title(entry), Limits.SELECT_LABEL)
-        label, number = base, 2
-        while label in choices:  # Discord shows labels, so make repeats distinguishable
-            label = f"{truncate(base, Limits.SELECT_LABEL - 4)} #{number}"
-            number += 1
-        choices[label] = key
-        if len(choices) == Limits.SELECT_OPTIONS:
-            break
-    return choices
+        pairs.append((session_title(entry), key))
+    return unique_choices(pairs, limit=Limits.SELECT_OPTIONS, label_limit=Limits.SELECT_LABEL)
 
 
 def episode_code(episode: dict) -> str:
@@ -334,9 +381,15 @@ def next_episode_line(episode: Optional[dict], today: date) -> Optional[str]:
     return f"Next episode: {episode_code(episode)} · {day_label(day, today)}"
 
 
-def media_card(item: dict, *, poster: Optional[Attachment] = None, art: Optional[Attachment] = None,
-               url: Optional[str] = None, stats: Optional[str] = None,
-               next_episode: Optional[str] = None) -> nextcord.Embed:
+def media_card(
+    item: dict,
+    *,
+    poster: Optional[Attachment] = None,
+    art: Optional[Attachment] = None,
+    url: Optional[str] = None,
+    stats: Optional[str] = None,
+    next_episode: Optional[str] = None,
+) -> nextcord.Embed:
     """A movie, show, season or episode (Tautulli metadata or a media cache item).
 
     Tinted with the poster's colour when there is one; `stats` is an extra line for watch stats and
@@ -346,16 +399,21 @@ def media_card(item: dict, *, poster: Optional[Attachment] = None, art: Optional
     facts, credit_line = media_facts(item), _credits(item)
     tagline = item.get("tagline")
     summary = truncate(item.get("summary") or "", _SUMMARY_LENGTH)
-    description = join([
-        f"-# {facts}" if facts else None,
-        f"*{escape_markdown(tagline)}*" if tagline else None,
-        escape_markdown(summary) if summary else None,
-        f"-# {escape_markdown(credit_line)}" if credit_line else None,
-        f"-# 📅 {next_episode}" if next_episode else None,
-        f"\n{stats}" if stats else None,
-    ], "\n")
+    description = join(
+        [
+            f"-# {facts}" if facts else None,
+            f"*{escape_markdown(tagline)}*" if tagline else None,
+            escape_markdown(summary) if summary else None,
+            f"-# {escape_markdown(credit_line)}" if credit_line else None,
+            f"-# 📅 {next_episode}" if next_episode else None,
+            f"\n{stats}" if stats else None,
+        ],
+        "\n",
+    )
     colour = (dominant_colour(poster.data) if poster else None) or media_colour(media_type)
-    embed = card(title=session_title(item), description=description or None, colour=colour, url=url)
+    embed = card(
+        title=session_title(item), description=description or None, colour=colour, url=url
+    )
     embed.set_author(name=f"{media_icon(media_type)} {_MEDIA_NAMES.get(media_type or '', 'Media')}")
     set_thumbnail(embed, poster)
     set_image(embed, art)

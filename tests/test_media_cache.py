@@ -1,4 +1,4 @@
-"""MediaCache: background refresh of a stale cache, keeping titles a failed fetch missed, and the disk file."""
+"""MediaCache: background refresh of a stale cache, keeping missed titles, and disk round-trip."""
 
 import asyncio
 import json
@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 
 from fakes import FakeTautulli
+
 from plexbot.media_cache import MediaCache
 from plexbot.tautulli_wrapper import Tautulli
 
@@ -84,7 +85,9 @@ def test_refresh_now_drops_a_title_tautulli_refuses_but_keeps_one_it_got_no_answ
     tautulli = LibraryTautulli({"1": "Kept"})
     tautulli.library_items = {"1": [{"rating_key": key} for key in ("1", "2", "3")]}  # 2 is gone from Plex
     tautulli.failing = {"3"}
-    cache = _stale_cache(tautulli, tmp_path, [_item("1", "Kept"), _item("2", "Removed"), _item("3", "No answer")])
+    cache = _stale_cache(
+        tautulli, tmp_path, [_item("1", "Kept"), _item("2", "Removed"), _item("3", "No answer")]
+    )
     assert asyncio.run(cache.refresh())
     assert _titles(cache.media_items.values()) == ["Kept", "No answer"]
     assert "2" not in cache._unreadable  # so the next update asks again, in case Plex was only restarting

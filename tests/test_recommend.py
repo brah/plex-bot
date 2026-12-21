@@ -1,22 +1,30 @@
 """/plex recommend: genre analysis, picks, the overview and its author-only buttons."""
 
 import asyncio
-from datetime import datetime
 
-import nextcord
-from nextcord.ext import commands
 import pytest
+from fakes import (
+    MESSAGE_ID,
+    FakeTautulli,
+    FakeTMDB,
+    Recorder,
+    build_cog_bot,
+    component_payload,
+    interaction,
+    member_payload,
+    patch_images,
+    settle,
+)
 
 from plexbot import utilities
 from plexbot.cogs.recommendations import (
-    RecommendationView, Recommendations, favourite_genres, overview_card, watched_keys,
+    Recommendations,
+    RecommendationView,
+    favourite_genres,
+    overview_card,
+    watched_keys,
 )
 from plexbot.media_details import item_viewers
-from fakes import (
-    GUILD_ID, MESSAGE_ID, FakeTautulli, FakeTMDB, Recorder, component_payload, interaction, member_payload,
-    patch_images, settle,
-)
-from plexbot.media_cache import MediaCache
 
 HISTORY = [
     {"rating_key": "11", "parent_rating_key": "10", "grandparent_rating_key": "1"},  # an episode of show 1
@@ -24,12 +32,23 @@ HISTORY = [
     {"rating_key": "2"},  # a movie
 ]
 CACHE = {
-    "1": {"rating_key": "1", "title": "Severance", "media_type": "show", "genres": ["drama", "science fiction"]},
+    "1": {
+        "rating_key": "1",
+        "title": "Severance",
+        "media_type": "show",
+        "genres": ["drama", "science fiction"],
+    },
     "2": {"rating_key": "2", "title": "Heat", "media_type": "movie", "genres": ["crime", "drama"]},
     "3": {"rating_key": "3", "title": "Arrival", "year": "2016", "media_type": "movie",
           "genres": ["drama", "science fiction"], "summary": "Linguist meets *aliens*.", "thumb": "/t/3"},
-    "4": {"rating_key": "4", "title": "Collateral", "year": "2004", "media_type": "movie", "genres": ["crime"],
-          "thumb": "/t/4"},
+    "4": {
+        "rating_key": "4",
+        "title": "Collateral",
+        "year": "2004",
+        "media_type": "movie",
+        "genres": ["crime"],
+        "thumb": "/t/4",
+    },
     "5": {"rating_key": "5", "title": "Bluey", "media_type": "show", "genres": ["animation"]},
 }
 
@@ -65,19 +84,7 @@ class TestPicking:
 
 
 def _build(tautulli, tmdb=None):
-    from plexbot.bot import PlexBot, install_slash_groups
-
-    cache = MediaCache(tautulli)
-    cache.media_items = dict(CACHE)
-    cache.last_updated = datetime.now()
-    bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None,
-                  default_guild_ids=[GUILD_ID])
-    bot.shared_resources = {"tautulli": tautulli, "media_cache": cache, "tmdb": tmdb}
-    bot._connection.application_id = 999
-    install_slash_groups(bot)
-    cog = Recommendations(bot)
-    bot.add_cog(cog)
-    return bot, cog
+    return build_cog_bot(Recommendations, tautulli, items=CACHE.values(), tmdb=tmdb)
 
 
 def _tautulli():
@@ -100,7 +107,10 @@ class TestCommand:
     def test_recommends_unwatched_titles_in_favourite_genres(self, monkeypatch):
         recorder = Recorder(monkeypatch)
         tautulli = _tautulli()
-        _run(lambda bot, cog: Recommendations.recommend.callback(cog, interaction(bot), member=None), tautulli)
+        _run(
+            lambda bot, cog: Recommendations.recommend.callback(cog, interaction(bot), member=None),
+            tautulli,
+        )
         assert tautulli.history_calls[-1]["user"] == "alice"
         sent = recorder.last("followup")
         embed = sent["embeds"][0]
@@ -118,8 +128,11 @@ class TestCommand:
 
     def test_unlinked_member_is_private(self, monkeypatch):
         recorder = Recorder(monkeypatch)
-        monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(lambda: []))
-        _run(lambda bot, cog: Recommendations.recommend.callback(cog, interaction(bot), member=None), _tautulli())
+        monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(list))
+        _run(
+            lambda bot, cog: Recommendations.recommend.callback(cog, interaction(bot), member=None),
+            _tautulli(),
+        )
         sent = recorder.last("followup")
         assert sent["ephemeral"] is True
         assert "isn't linked to a Plex account" in sent["embeds"][0].description
@@ -128,7 +141,10 @@ class TestCommand:
         recorder = Recorder(monkeypatch)
         tautulli = _tautulli()
         tautulli.history = []
-        _run(lambda bot, cog: Recommendations.recommend.callback(cog, interaction(bot), member=None), tautulli)
+        _run(
+            lambda bot, cog: Recommendations.recommend.callback(cog, interaction(bot), member=None),
+            tautulli,
+        )
         assert "hasn't watched anything yet" in recorder.last("followup")["embeds"][0].description
 
     def test_tautulli_down(self, monkeypatch):

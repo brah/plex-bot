@@ -2,7 +2,6 @@
 show an item: /plex movie, /plex tv, /plex random, /plex recent details and /plex recommend."""
 
 import asyncio
-import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -10,7 +9,7 @@ from typing import Optional
 import nextcord
 from nextcord.utils import escape_markdown
 
-from plexbot.errors import LoggedView
+from plexbot.errors import AutoSelect, LoggedView
 from plexbot.tautulli_wrapper import TMDB, TMDB_KINDS, Tautulli
 from plexbot.ui.cards import item_choices, media_card, next_episode_line, plex_web_link
 from plexbot.ui.embeds import ErrorKind, Reply, error_state, service_down
@@ -30,10 +29,15 @@ def _all_time(rows) -> dict:
 
 
 def item_viewers(user_rows, ignored: set) -> list:
-    """Who has played an item (its Tautulli user stats rows), most plays first, ignored users left out."""
+    """Who has played an item (its Tautulli user stats rows), most plays first, minus ignored."""
     return sorted(
-        (row for row in user_rows or [] if to_int(row.get("total_plays")) and row.get("username") not in ignored),
-        key=lambda row: to_int(row.get("total_plays")), reverse=True,
+        (
+            row
+            for row in user_rows or []
+            if to_int(row.get("total_plays")) and row.get("username") not in ignored
+        ),
+        key=lambda row: to_int(row.get("total_plays")),
+        reverse=True,
     )
 
 
@@ -44,10 +48,18 @@ def watch_stats(user_rows, time_rows, display_name, ignored: set) -> str:
     if not plays:
         return "-# Nobody's watched this yet."
     viewers = item_viewers(user_rows, ignored)
-    names = [f"**{escape_markdown(display_name(row))}** ({to_int(row.get('total_plays'))})" for row in viewers[:4]]
+    names = [
+        f"**{escape_markdown(display_name(row))}** ({to_int(row.get('total_plays'))})"
+        for row in viewers[:4]
+    ]
     if len(viewers) > 4:
         names.append(plural(len(viewers) - 4, "other"))
-    lines = [join([f"▶ **{plural(plays, 'play')}**", f"{format_duration(seconds)} watched" if seconds else None])]
+    lines = [
+        join([
+            f"▶ **{plural(plays, 'play')}**",
+            f"{format_duration(seconds)} watched" if seconds else None,
+        ])
+    ]
     if names:
         lines.append(f"-# Watched most by {', '.join(names)}")
     return "\n".join(lines)
@@ -82,7 +94,9 @@ class MediaDetails:
         media_type = item.get("media_type")
         if media_type in TMDB_KINDS:
             return media_type, TMDB.id_from_guids(item.get("guids")), str(item.get("rating_key"))
-        show_key = {"season": "parent_rating_key", "episode": "grandparent_rating_key"}.get(media_type)
+        show_key = {"season": "parent_rating_key", "episode": "grandparent_rating_key"}.get(
+            media_type
+        )
         if not show_key or self.media_cache is None:
             return None, None, None
         show = self.media_cache.media_items.get(str(item.get(show_key)))
@@ -91,13 +105,14 @@ class MediaDetails:
         return "show", show.get("tmdb_id"), str(show["rating_key"])
 
     async def tmdb_extras(self, item: dict) -> TmdbExtras:
-        """The card's trailer, More like this titles on the server and, for shows, the next episode."""
+        """The card's trailer, More like this titles on the server and, for shows, next episode."""
         media_type, tmdb_id, own_key = self._tmdb_title(item)
         if self.tmdb is None or tmdb_id is None:
             return TmdbExtras()
         kind = TMDB_KINDS[media_type]
-        details, more = await asyncio.gather(self.tmdb.title(kind, tmdb_id),
-                                             self.tmdb.recommendations(kind, tmdb_id))
+        details, more = await asyncio.gather(
+            self.tmdb.title(kind, tmdb_id), self.tmdb.recommendations(kind, tmdb_id)
+        )
         if details is None:
             return TmdbExtras()
         ids = TMDB.suggestion_ids(details, more)
@@ -108,12 +123,16 @@ class MediaDetails:
             next_episode=details.get("next_episode_to_air") if kind == "tv" else None,
         )
 
-    async def render(self, rating_key: str, footer: Optional[str] = None,
-                     view: Optional[nextcord.ui.View] = None) -> Optional[Reply]:
+    async def render(
+        self,
+        rating_key: str,
+        footer: Optional[str] = None,
+        view: Optional[nextcord.ui.View] = None,
+    ) -> Optional[Reply]:
         """The item's card with its watch stats; None when Tautulli has no such item.
 
-        TMDB's Trailer and More like this go on `view`, replacing the previous card's (a command that
-        shows one card at a time), or on a new view when there's none.
+        TMDB's Trailer and More like this go on `view`, replacing the previous card's (a command
+        that shows one card at a time), or on a new view when there's none.
 
         Raises TautulliUnavailable when Tautulli doesn't answer.
         """
@@ -125,27 +144,44 @@ class MediaDetails:
         )
         if not Tautulli.check_response(metadata_r):
             # Tautulli refuses a title Plex removed, but also every title while Plex is down.
-            if metadata_r is None or not Tautulli.check_response(await self.tautulli.get_server_info()):
+            if metadata_r is None or not Tautulli.check_response(
+                await self.tautulli.get_server_info()
+            ):
                 raise TautulliUnavailable()
             return None
         item = Tautulli.get_response_data(metadata_r, {}) or {}
         if not item.get("title"):
             return None
 
-        stats = watch_stats(Tautulli.data(users_r, []), Tautulli.data(time_r, []),
-                            lambda row: viewer_name(self.bot, row), ignored_usernames())
+        stats = watch_stats(
+            Tautulli.data(users_r, []),
+            Tautulli.data(time_r, []),
+            lambda row: viewer_name(self.bot, row),
+            ignored_usernames(),
+        )
         poster, art, extras = await asyncio.gather(
             plex_image(self.tautulli, poster_key(item), filename="poster.jpg"),
-            plex_image(self.tautulli, item.get("art") or item.get("grandparent_art"), filename="art.jpg",
-                       width=640, height=360),
+            plex_image(
+                self.tautulli,
+                item.get("art") or item.get("grandparent_art"),
+                filename="art.jpg",
+                width=640,
+                height=360,
+            ),
             self.tmdb_extras(item),
         )
         next_episode = None
         if extras.next_episode:
             today = datetime.now(await self.tautulli.server_timezone()).date()
             next_episode = next_episode_line(extras.next_episode, today)
-        embed = media_card(item, poster=poster, art=art, url=plex_web_link(server_id, rating_key),
-                           stats=stats, next_episode=next_episode)
+        embed = media_card(
+            item,
+            poster=poster,
+            art=art,
+            url=plex_web_link(server_id, rating_key),
+            stats=stats,
+            next_episode=next_episode,
+        )
         if footer:
             embed.set_footer(text=footer)
         controls = card_controls(self, extras)
@@ -170,19 +206,19 @@ class MediaDetails:
             reply.view.message = message  # a private message is only editable through this token
 
 
-class MoreLikeThisSelect(nextcord.ui.StringSelect):
+class MoreLikeThisSelect(AutoSelect):
     """Titles on the server like the card's. Anyone can pick one and gets its card privately."""
 
     def __init__(self, details: MediaDetails, items: list):
-        options = [nextcord.SelectOption(label=label, value=key)
-                   for label, key in item_choices(items).items()]
-        # nextcord 3.2 StringSelect never generates a custom_id itself (see StreamDetailsSelect).
-        super().__init__(custom_id=os.urandom(16).hex(), placeholder="More like this on the server…",
-                         options=options)
+        options = [
+            nextcord.SelectOption(label=label, value=key)
+            for label, key in item_choices(items).items()
+        ]
+        super().__init__(placeholder="More like this on the server…", options=options)
         self.details = details
 
     async def callback(self, interaction: nextcord.Interaction):
-        # Re-sending the view answers within Discord's 3 seconds and resets the dropdown for another pick.
+        # Re-sending the view answers within Discord's 3s and resets the dropdown for another pick.
         await interaction.response.edit_message(view=self.view)
         await self.details.send_private(interaction, self.values[0])
 

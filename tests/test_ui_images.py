@@ -141,7 +141,9 @@ class TestPosterStrip:
 
 class TestSectionedStrip:
     def test_a_row_per_section_behind_its_divider(self):
-        strip = sectioned_strip([("MOVIES", 0xE5A00D, [png()] * 3), ("TV", 0x4A90D9, [png((0, 0, 255))])], gap=8)
+        strip = sectioned_strip(
+            [("MOVIES", 0xE5A00D, [png()] * 3), ("TV", 0x4A90D9, [png((0, 0, 255))])], gap=8
+        )
         with Image.open(io.BytesIO(strip.data)) as im:
             assert im.size == (4 * 200 + 3 * 8, 2 * 300 + 8)  # the widest row: divider + 3 posters
             assert im.getpixel((100, 150))[:3] == (32, 34, 37)  # the MOVIES divider leads the first row

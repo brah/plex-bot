@@ -119,7 +119,7 @@ class TestReplySend:
     def test_followup_after_defer(self):
         interaction = Interaction(done=True)
         result = asyncio.run(Reply([card(description="hi")]).send(interaction))
-        kind, kwargs = interaction.followup.calls[0]
+        _kind, kwargs = interaction.followup.calls[0]
         assert result == "message"
         assert kwargs["ephemeral"] is False
         assert kwargs["wait"] is True
