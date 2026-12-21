@@ -1,18 +1,17 @@
-"""Async clients for Tautulli's API (every call goes through Tautulli.api_call), TMDB, Sonarr and Radarr."""
+"""Async clients for Tautulli's API (every call goes through Tautulli.api_call), TMDB, Sonarr and
+Radarr."""
 
-import asyncio
 import ipaddress
 import json
 import logging
 from datetime import datetime, timezone, tzinfo
-from typing import Any, Dict, Optional
+from typing import Any, ClassVar, Dict, Mapping, Optional
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiohttp
 import tzlocal
 
-# Configure logging for this module
 logger = logging.getLogger("plexbot.tautulli_wrapper")
 
 # A play stopped and resumed counts once, whatever Tautulli's "Group play history" setting.
@@ -31,13 +30,27 @@ def on_the_internet(address: str) -> bool:
 
 
 class _HTTPClient:
-    """Opens its aiohttp session on the first request; the bot calls close() at shutdown."""
+    """Opens its aiohttp session on the first request, tracks outage log suppression, and closes on exit."""
 
     session: Optional[aiohttp.ClientSession] = None
+    _unreachable: bool = False  # while True, repeat connection failures log at DEBUG
 
     def _ensure_session(self) -> None:
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession()
+
+    def _note_failure(self, message: str, first_suffix: str = "") -> None:
+        """Log the first failure of an outage as an error, and repeats at DEBUG until recovery."""
+        if self._unreachable:
+            logger.debug(message)
+            return
+        self._unreachable = True
+        logger.error(f"{message}{first_suffix}")
+
+    def _note_recovery(self, service: str) -> None:
+        if self._unreachable:
+            self._unreachable = False
+            logger.info(f"{service} is answering again.")
 
     async def close(self) -> None:
         if self.session and not self.session.closed:
@@ -55,39 +68,37 @@ class Tautulli(_HTTPClient):
         self.request_timeout = 30
         self._pms_identifier: Optional[str] = None  # cached by server_id()
         self._zone: Optional[tzinfo] = None  # cached by server_timezone()
-        self._unreachable = False  # while True, connection failures are logged at DEBUG
+        self._unreachable = False
         if not use_https and on_the_internet(tautulli_ip):
-            logger.warning(f"Tautulli at {tautulli_ip} is reached over the internet using HTTP, so the API key "
-                           "is sent in plaintext. Set tautulli.use_https (PLEXBOT_TAUTULLI_USE_HTTPS) to true.")
+            logger.warning(
+                f"Tautulli at {tautulli_ip} is reached over the internet using HTTP, so the API key "
+                "is sent in plaintext. Set tautulli.use_https (PLEXBOT_TAUTULLI_USE_HTTPS) to true."
+            )
         logger.info(f"Tautulli API URL set to {self.tautulli_api_url}")
 
-    async def api_call(self, cmd: str, params: Dict[str, Any] = None,
-                       timeout: Optional[float] = None) -> Optional[Dict[str, Any]]:
-        if params is None:
-            params = {}
+    async def api_call(
+        self, cmd: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None
+    ) -> Optional[Dict[str, Any]]:
         seconds = timeout or self.request_timeout
-
         self._ensure_session()
-
-        params["apikey"] = self.api_key
-        params["cmd"] = cmd
+        query = {**(params or {}), "apikey": self.api_key, "cmd": cmd}
         try:
-            async with self.session.get(self.tautulli_api_url, params=params,
-                                        timeout=aiohttp.ClientTimeout(total=seconds)) as response:
-                if self._unreachable:
-                    self._unreachable = False
-                    logger.info("Tautulli is answering again.")
+            async with self.session.get(
+                self.tautulli_api_url, params=query, timeout=aiohttp.ClientTimeout(total=seconds)
+            ) as response:
+                self._note_recovery("Tautulli")
                 if response.status >= 400 and response.content_type == "application/json":
                     # Tautulli's refusal (a removed title, a bad key): returned so callers can tell
                     # "no" from no answer; check_response reads it as a failure.
                     body = await response.json()
                     message = (body.get("response") or {}).get("message")
-                    log = logger.warning if response.status == 400 else logger.error  # 400: e.g. a title Plex removed
+                    # 400 is usually a title Plex removed.
+                    log = logger.warning if response.status == 400 else logger.error
                     log(f"API call '{cmd}' refused (HTTP {response.status}): {message}")
                     return body
                 response.raise_for_status()
                 return await response.json()
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._connection_failed(cmd, f"timed out after {seconds}s")
         except aiohttp.ClientConnectionError as exc:
             self._connection_failed(cmd, exc)
@@ -99,16 +110,10 @@ class Tautulli(_HTTPClient):
         return None
 
     def _connection_failed(self, cmd: str, reason) -> None:
-        """Log the first failure of an outage as an error, and the rest at DEBUG until Tautulli answers.
-
-        The presence loop asks every 15 seconds, so a long outage would otherwise bury everything else.
-        """
-        if self._unreachable:
-            logger.debug(f"API call '{cmd}' failed: {reason}")
-            return
-        self._unreachable = True
-        logger.error(f"API call '{cmd}' failed: {reason}. Until Tautulli answers again, "
-                     "further connection failures are only logged at DEBUG.")
+        self._note_failure(
+            f"API call '{cmd}' failed: {reason}",
+            ". Until Tautulli answers again, further connection failures are only logged at DEBUG.",
+        )
 
     @staticmethod
     def check_response(response: Optional[Dict[str, Any]]) -> bool:
@@ -125,18 +130,21 @@ class Tautulli(_HTTPClient):
     @staticmethod
     def data(response: Optional[Dict[str, Any]], default=None):
         """The response's data when Tautulli answered "success", else default."""
-        return Tautulli.get_response_data(response, default) if Tautulli.check_response(response) else default
+        if Tautulli.check_response(response):
+            return Tautulli.get_response_data(response, default)
+        return default
 
-    async def get_activity(self, params: Dict[str, Any] = None) -> Optional[Dict[str, Any]]:
+    async def get_activity(self, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """Get the current activity on the PMS."""
         return await self.api_call("get_activity", params)
 
-    async def get_history(self, params: Dict[str, Any] = None) -> Optional[Dict[str, Any]]:
+    async def get_history(self, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """Get the Tautulli history."""
         return await self.api_call("get_history", {**(params or {}), **_GROUPED})
 
-    async def get_history_rows(self, params: Dict[str, Any], page: int = 1000,
-                               fields: Optional[tuple] = None) -> Optional[list]:
+    async def get_history_rows(
+        self, params: Dict[str, Any], page: int = 1000, fields: Optional[tuple] = None
+    ) -> Optional[list]:
         """Every history row matching params, a page at a time; None when Tautulli didn't answer.
 
         get_history returns at most `length` rows, newest first, so one call over a long window on a
@@ -144,20 +152,27 @@ class Tautulli(_HTTPClient):
         fields: keep only these keys, trimmed per page to save memory.
         """
         return await self._all_rows(
-            lambda start: self.get_history({**params, "start": start, "length": page}), page, key="row_id",
+            lambda start: self.get_history({**params, "start": start, "length": page}),
+            page,
+            key="row_id",
             fields=fields,
         )
 
-    async def get_library_media_rows(self, section_id, page: int = 1000,
-                                     refresh: bool = False) -> Optional[list]:
+    async def get_library_media_rows(
+        self, section_id, page: int = 1000, refresh: bool = False
+    ) -> Optional[list]:
         """Every title in a library, a page at a time; None when Tautulli didn't answer."""
         return await self._all_rows(
-            lambda start: self.get_library_media_info(section_id=section_id, start=start, length=page,
-                                                      refresh=refresh and start == 0),
-            page, key="rating_key",
+            lambda start: self.get_library_media_info(
+                section_id=section_id, start=start, length=page, refresh=refresh and start == 0
+            ),
+            page,
+            key="rating_key",
         )
 
-    async def _all_rows(self, fetch, page: int, key: str, fields: Optional[tuple] = None) -> Optional[list]:
+    async def _all_rows(
+        self, fetch, page: int, key: str, fields: Optional[tuple] = None
+    ) -> Optional[list]:
         """Call fetch(start) for successive pages of a paged Tautulli table until one comes back short.
 
         A row added while paging pushes the rest down a place, so the next page starts with a row
@@ -191,8 +206,13 @@ class Tautulli(_HTTPClient):
         if not key or not key.strip():
             return None
         self._ensure_session()
-        params = {"cmd": "pms_image_proxy", "apikey": self.api_key, "img": key.strip(),
-                  "width": width, "height": height}
+        params = {
+            "cmd": "pms_image_proxy",
+            "apikey": self.api_key,
+            "img": key.strip(),
+            "width": width,
+            "height": height,
+        }
         if fallback:
             params["fallback"] = fallback
         try:
@@ -200,9 +220,10 @@ class Tautulli(_HTTPClient):
             async with self.session.get(self.tautulli_api_url, params=params, timeout=timeout) as response:
                 if response.status == 200 and "image" in (response.content_type or ""):
                     return await response.read()
-                logger.warning(f"Failed to fetch image: status={response.status}, "
-                               f"content_type={response.content_type}")
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                logger.warning(
+                    f"Failed to fetch image: status={response.status}, content_type={response.content_type}"
+                )
+        except (aiohttp.ClientError, TimeoutError) as e:
             logger.error(f"Error fetching image {key}: {e}")
         return None
 
@@ -214,13 +235,15 @@ class Tautulli(_HTTPClient):
         """Get every Plex user Tautulli knows (user_id, username, friendly_name, thumb, ...)."""
         return await self.api_call("get_users")
 
-    async def get_home_stats(self, params: Dict[str, Any] = None) -> Optional[Dict[str, Any]]:
+    async def get_home_stats(self, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """Get the homepage watch statistics."""
         return await self.api_call("get_home_stats", {**(params or {}), **_GROUPED})
 
-    async def get_recently_added(self, count: int, media_type: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    async def get_recently_added(
+        self, count: int, media_type: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         """Get all items that were recently added to Plex (media_type: movie, show, artist)."""
-        params = {"count": count}
+        params: Dict[str, Any] = {"count": count}
         if media_type:
             params["media_type"] = media_type
         return await self.api_call("get_recently_added", params)
@@ -284,7 +307,11 @@ class Tautulli(_HTTPClient):
         return await self.api_call("get_libraries")
 
     async def get_library_media_info(
-        self, section_id, length: int = 50, search: Optional[str] = None, start: int = 0,
+        self,
+        section_id,
+        length: int = 50,
+        search: Optional[str] = None,
+        start: int = 0,
         refresh: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Get one page of a library's titles (total_file_size comes with it).
@@ -297,8 +324,10 @@ class Tautulli(_HTTPClient):
             params["search"] = search
         if refresh:
             params["refresh"] = "true"
-        return await self.api_call("get_library_media_info", params,
-                                   timeout=_REBUILD_TIMEOUT if refresh else None)
+        return await self.api_call(
+            "get_library_media_info", params, timeout=_REBUILD_TIMEOUT if refresh else None
+        )
+
 
 # Plex media type -> TMDB's name for it in API paths.
 TMDB_KINDS = {"movie": "movie", "show": "tv"}
@@ -315,7 +344,7 @@ class TMDB(_HTTPClient):
     def __init__(self, api_key: str) -> None:
         self.api_key = api_key
         self.api_url = "https://api.themoviedb.org/3/"
-        self._unreachable = False  # while True, failures are logged at DEBUG
+        self._unreachable = False
 
     def _auth(self) -> tuple:
         """(headers, params): TMDB's settings offer an API key and a longer Read Access Token (a JWT)."""
@@ -328,8 +357,10 @@ class TMDB(_HTTPClient):
         headers, auth = self._auth()
         try:
             async with self.session.get(
-                self.api_url + path, params={**auth, "language": "en-US", **(params or {})},
-                headers=headers, timeout=aiohttp.ClientTimeout(total=self.TIMEOUT),
+                self.api_url + path,
+                params={**auth, "language": "en-US", **(params or {})},
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.TIMEOUT),
             ) as response:
                 response.raise_for_status()
                 body = await response.json()
@@ -337,24 +368,19 @@ class TMDB(_HTTPClient):
             if exc.status == 404:  # a title TMDB doesn't have, not an outage
                 logger.debug(f"TMDB has nothing at '{path}'")
                 return None
-            return self._failed(path, exc)
-        except (aiohttp.ClientError, asyncio.TimeoutError, json.JSONDecodeError) as exc:
-            return self._failed(path, exc)
-        if self._unreachable:
-            self._unreachable = False
-            logger.info("TMDB is answering again.")
+            self._note_failure(f"TMDB request '{path}' failed: {exc!r}")
+            return None
+        except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as exc:
+            self._note_failure(f"TMDB request '{path}' failed: {exc!r}")
+            return None
+        self._note_recovery("TMDB")
         return body
-
-    def _failed(self, path: str, exc: Exception) -> None:
-        """Log the first failure of an outage as an error, the rest at DEBUG until TMDB answers."""
-        log = logger.debug if self._unreachable else logger.error
-        log(f"TMDB request '{path}' failed: {exc!r}")
-        self._unreachable = True
 
     async def title(self, kind: str, tmdb_id: int) -> Optional[dict]:
         """A movie's or show's details, with its recommendations, similar titles and videos."""
-        return await self._get(f"{kind}/{tmdb_id}",
-                               {"append_to_response": "recommendations,similar,videos"})
+        return await self._get(
+            f"{kind}/{tmdb_id}", {"append_to_response": "recommendations,similar,videos"}
+        )
 
     async def recommendations(self, kind: str, tmdb_id: int, page: int = 2) -> Optional[list]:
         """One more page of recommendations (title() includes the first)."""
@@ -376,8 +402,11 @@ class TMDB(_HTTPClient):
     @staticmethod
     def trailer_url(videos: list) -> Optional[str]:
         """The newest official YouTube trailer, else the newest YouTube trailer."""
-        trailers = [v for v in videos or []
-                    if v.get("site") == "YouTube" and v.get("type") == "Trailer" and v.get("key")]
+        trailers = [
+            v
+            for v in videos or []
+            if v.get("site") == "YouTube" and v.get("type") == "Trailer" and v.get("key")
+        ]
         if not trailers:
             return None
         best = max(trailers, key=lambda v: (bool(v.get("official")), v.get("published_at") or ""))
@@ -385,7 +414,7 @@ class TMDB(_HTTPClient):
 
     @staticmethod
     def suggestion_ids(details: dict, more: Optional[list]) -> list:
-        """TMDB ids to suggest, best first: recommendations, the extra page of them, then similar titles."""
+        """TMDB ids to suggest, best first: recommendations, extra page, then similar titles."""
         results = [
             *((details.get("recommendations") or {}).get("results") or []),
             *(more or []),
@@ -403,7 +432,7 @@ class _Calendar(_HTTPClient):
     Radarr v5 and v6). Created when <name>.url and <name>.apikey are set."""
 
     TIMEOUT = 10  # seconds
-    params: dict = {}  # added to every calendar request
+    params: ClassVar[Mapping[str, str]] = {}  # added to every calendar request
 
     def __init__(self, url: str, api_key: str) -> None:
         self.name = type(self).__name__  # "Sonarr", and "sonarr" in its setting names
@@ -412,9 +441,10 @@ class _Calendar(_HTTPClient):
         self.api_key = api_key
         parts = urlsplit(url)
         if parts.scheme == "http" and on_the_internet(parts.netloc):
-            logger.warning(f"{self.name} at {parts.netloc} is reached over the internet using HTTP, so "
-                           f"the API key is sent in plaintext. Set {self.name.lower()}.url to an https:// "
-                           "address.")
+            logger.warning(
+                f"{self.name} at {parts.netloc} is reached over the internet using HTTP, so "
+                f"the API key is sent in plaintext. Set {self.name.lower()}.url to an https:// address."
+            )
 
     async def calendar(self, start: datetime, end: datetime) -> Optional[list]:
         """What's monitored and dated from start to end; None when it didn't answer."""
@@ -422,7 +452,9 @@ class _Calendar(_HTTPClient):
         params = {"start": _utc(start), "end": _utc(end), **self.params}
         try:
             async with self.session.get(
-                self.api_url + "calendar", params=params, headers={"X-Api-Key": self.api_key},
+                self.api_url + "calendar",
+                params=params,
+                headers={"X-Api-Key": self.api_key},
                 timeout=aiohttp.ClientTimeout(total=self.TIMEOUT),
             ) as response:
                 response.raise_for_status()
@@ -430,7 +462,7 @@ class _Calendar(_HTTPClient):
         except aiohttp.ClientResponseError as exc:
             hint = f" Check {self.name.lower()}.apikey." if exc.status == 401 else ""
             logger.error(f"{self.name} refused the calendar request (HTTP {exc.status}).{hint}")
-        except (aiohttp.ClientError, asyncio.TimeoutError, json.JSONDecodeError) as exc:
+        except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as exc:
             logger.error(f"Couldn't reach {self.name}: {exc!r}")
         return None
 
@@ -438,7 +470,7 @@ class _Calendar(_HTTPClient):
 class Sonarr(_Calendar):
     """Episodes, each with its series."""
 
-    params = {"includeSeries": "true"}
+    params: ClassVar[Mapping[str, str]] = {"includeSeries": "true"}
 
 
 class Radarr(_Calendar):

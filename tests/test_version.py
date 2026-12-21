@@ -5,9 +5,9 @@ import logging
 import subprocess
 
 import pytest
+from fakes import FakeTautulli, build_bot
 
 import plexbot.cogs.server_commands as server_commands
-from fakes import FakeTautulli, build_bot
 from plexbot import version
 
 

@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from fakes import FakeHTTPSession
+
 from plexbot.tautulli_wrapper import TMDB
 
 

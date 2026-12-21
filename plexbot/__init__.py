@@ -1,1 +1,1 @@
-"""PlexBot: a Discord bot for a Plex server, reading it through Tautulli. Run it with `python -m plexbot`."""
+"""PlexBot: a Discord bot for a Plex server, reading it via Tautulli. Run with `python -m plexbot`."""

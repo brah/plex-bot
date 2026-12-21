@@ -8,7 +8,7 @@ from nextcord.utils import escape_markdown
 
 from plexbot.tautulli_wrapper import Tautulli
 from plexbot.ui.embeds import ErrorKind, error_state, service_down
-from plexbot.ui.format import truncate
+from plexbot.ui.format import prefix_matches, truncate, unique_choices
 from plexbot.ui.theme import Limits
 from plexbot.utilities import ignored_usernames, viewer_name
 
@@ -67,13 +67,9 @@ class PlexUsers:
 
     async def choices(self, typed: str) -> dict:
         """Autocomplete choices: {label: username}."""
-        typed = (typed or "").strip().lower()
-        choices = {}
-        for row in await self.all() or []:
-            label = truncate(self.label(row), Limits.SELECT_LABEL)
-            if typed in label.lower() or typed in row["username"].lower():
-                choices.setdefault(label, row["username"])
-        return dict(list(choices.items())[:Limits.SELECT_OPTIONS])
+        entries = [(self.label(row), row["username"]) for row in await self.all() or []]
+        matched = prefix_matches(entries, typed, key=lambda pair: f"{pair[0]} {pair[1]}")
+        return unique_choices(matched, limit=Limits.SELECT_OPTIONS, label_limit=Limits.SELECT_LABEL)
 
     async def resolve(self, interaction: nextcord.Interaction, wanted: str) -> tuple:
         """(user, True) for a `user` option, after a public defer.
@@ -93,5 +89,8 @@ class PlexUsers:
 
 def unknown_user(wanted: str):
     """The error for a `user` option that names nobody."""
-    return error_state(ErrorKind.INPUT, f"No Plex user called **{escape_markdown(truncate(wanted, 80))}**.",
-                       hint="Pick one from the suggestions as you type.")
+    return error_state(
+        ErrorKind.INPUT,
+        f"No Plex user called **{escape_markdown(truncate(wanted, 80))}**.",
+        hint="Pick one from the suggestions as you type.",
+    )

@@ -1,4 +1,4 @@
-"""The :plex: application emoji: reused when the bot has it, uploaded when not, plain text when Discord refuses."""
+"""The :plex: application emoji: reused when present, uploaded when not, plain text on refusal."""
 
 import asyncio
 import types

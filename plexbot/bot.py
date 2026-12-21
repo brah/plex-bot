@@ -12,38 +12,45 @@ from nextcord.ext import commands
 
 from plexbot.config import config
 from plexbot.errors import ErrorHandler
-from plexbot.slash_commands import SlashGroups, admin_check
-
-from plexbot.tautulli_wrapper import Radarr, Sonarr, Tautulli, TMDB
 from plexbot.media_cache import MediaCache
+from plexbot.slash_commands import SlashGroups, admin_check
+from plexbot.tautulli_wrapper import TMDB, Radarr, Sonarr, Tautulli
 from plexbot.ui.format import is_truthy
 from plexbot.ui.theme import Emoji
 from plexbot.utilities import RedactSecrets
 from plexbot.version import bot_version
 
-# Configure logging
-_log_handlers = [
-    logging.StreamHandler(),
-    # Capped so `plex logs` can always DM the full file within Discord's 10 MB
-    # upload limit (alongside a matches file that is at most as large).
-    RotatingFileHandler("plexbot.log", maxBytes=4_000_000, backupCount=3, encoding="utf-8"),
-]
-for _handler in _log_handlers:
-    _handler.addFilter(RedactSecrets())
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-    handlers=_log_handlers,
-)
 logger = logging.getLogger("plexbot")
+_logging_configured = False
+
+
+def configure_logging() -> None:
+    """Attach console and rotating file handlers with secret redaction. Safe to call repeatedly."""
+    global _logging_configured
+    if _logging_configured:
+        return
+    handlers = [
+        logging.StreamHandler(),
+        # Capped so `/plexadmin logs` can always upload the full file within Discord's 10 MB
+        # limit alongside a matches file that is at most as large.
+        RotatingFileHandler("plexbot.log", maxBytes=4_000_000, backupCount=3, encoding="utf-8"),
+    ]
+    redactor = RedactSecrets()
+    for handler in handlers:
+        handler.addFilter(redactor)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        handlers=handlers,
+    )
+    _logging_configured = True
 
 
 async def initialize_resources():
     """Initialize shared resources that require async initialization."""
     resources = {}
 
-    # Initialize Tautulli client
     logger.info("Initializing Tautulli client...")
     tautulli_ip = config.get("tautulli", "ip")
     tautulli_apikey = config.get("tautulli", "apikey")
@@ -52,7 +59,6 @@ async def initialize_resources():
     tautulli = Tautulli(api_key=tautulli_apikey, tautulli_ip=tautulli_ip, use_https=tautulli_https)
     resources["tautulli"] = tautulli
 
-    # Test Tautulli connection
     test_response = await tautulli.get_server_info()
     if Tautulli.check_response(test_response):
         server_name = Tautulli.get_response_data(test_response, {}).get("pms_name", "Unknown")
@@ -60,7 +66,6 @@ async def initialize_resources():
     else:
         logger.error("Tautulli connection test failed. Please check your API key and host settings.")
 
-    # Initialize TMDB client if API key is provided
     tmdb_api_key = config.get("tmdb", "apikey")
     if tmdb_api_key:
         logger.info("Initializing TMDB client...")
@@ -74,10 +79,10 @@ async def initialize_resources():
         url, key = config.get(name, "url"), config.get(name, "apikey")
         resources[name] = client(url, key) if url and key else None
         if bool(url) != bool(key):
-            logger.warning(f"{client.__name__} needs both {name}.url and {name}.apikey; "
-                           "/plex upcoming won't use it.")
+            logger.warning(
+                f"{client.__name__} needs both {name}.url and {name}.apikey; /plex upcoming won't use it."
+            )
 
-    # Initialize media cache
     logger.info("Initializing media cache...")
     media_cache_path = config.get("cache", "media_cache_path")
     cache_update_interval = config.get("cache", "update_interval")
@@ -165,8 +170,8 @@ class PlexBot(commands.Bot):
             await super().start(*args, **kwargs)
         finally:
             if self.is_closed():
-                # On SIGTERM (docker stop) nextcord runs close() as a task, and run() cancels every task
-                # 0.1 s after this returns: let close() finish closing the HTTP sessions first. Bounded,
+                # On SIGTERM (docker stop) nextcord runs close() as a task, and run() cancels tasks
+                # 0.1 s after this returns: let close() finish closing HTTP sessions first, bounded
                 # so a hung close can't outlast Docker's 10 s grace period.
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._shut_down.wait(), timeout=5)
@@ -206,9 +211,9 @@ class PlexBot(commands.Bot):
 
 def main():
     """Main entry point for the bot."""
+    configure_logging()
     logger.info(f"Starting PlexBot {bot_version()}...")
 
-    # Initialize configuration system
     if not config.initialize():
         logger.error("Failed to load the configuration; see the errors above.")
         return
@@ -217,16 +222,15 @@ def main():
     if log_level not in logging.getLevelNamesMapping():
         logger.warning(f"Unknown core.log_level {log_level!r}; using INFO.")
         log_level = "INFO"
-    # The bot's own loggers only: DEBUG on the root would also flood the log with nextcord's gateway chatter.
+    # Bot loggers only: DEBUG on the root would flood the log with nextcord's gateway chatter.
     logging.getLogger("plexbot").setLevel(log_level)
 
     token = config.get("core", "token")  # initialize() refused a blank one
 
-    # Create the bot and configure intents
     intents = nextcord.Intents.default()
     intents.members = True
-    # Message content (a privileged intent) only serves the old prefix commands' redirect. Without it,
-    # Discord still sends the text of messages that mention the bot, so "@PlexBot status" is answered.
+    # Message content (privileged) only serves the old prefix commands' redirect. Without it,
+    # Discord still sends the text of messages that mention the bot, so "@PlexBot status" works.
     legacy = is_truthy(config.get("core", "legacy_text_commands"))
     intents.message_content = legacy
     bot_prefix = config.get("core", "prefix")
@@ -239,22 +243,27 @@ def main():
         logger.info(f"Slash commands will register to server {server_id}.")
     else:
         guild_ids = None
-        logger.info("No discord.server_id set; slash commands register globally (may take up to an hour).")
+        logger.info(
+            "No discord.server_id set; slash commands register globally (may take up to an hour)."
+        )
         if not config.get("discord", "admin_ids"):
-            logger.warning("Neither discord.server_id nor discord.admin_ids is set, so nobody can use /plexadmin.")
+            logger.warning(
+                "Neither discord.server_id nor discord.admin_ids is set, so nobody can use /plexadmin."
+            )
 
-    prefix = commands.when_mentioned_or(bot_prefix, bot_prefix.title()) if legacy else commands.when_mentioned
+    prefix = (
+        commands.when_mentioned_or(bot_prefix, bot_prefix.title())
+        if legacy
+        else commands.when_mentioned
+    )
     nextcord.VoiceClient.warn_nacl = False  # the bot never joins voice, so PyNaCl's absence isn't news
     bot = PlexBot(
         command_prefix=prefix,
         intents=intents,
         help_command=None,
         default_guild_ids=guild_ids,
-        # On Windows, keep the selector loop the bot has always run on (asyncio's default there is Proactor).
-        loop=asyncio.SelectorEventLoop() if sys.platform == "win32" else None,
     )
 
-    # Create and register the error handler (only adds a listener; no gateway needed).
     error_handler = ErrorHandler(bot)
     error_handler.setup()
     logger.info("Error handler initialized.")
@@ -265,7 +274,6 @@ def main():
         logger.info(f"Logged in as {bot.user} (ID: {bot.user.id})")
         logger.info(f"PlexBot is now ready to serve {len(bot.guilds)} servers")
 
-    # Run the bot
     try:
         bot.run(token)
     except KeyboardInterrupt:
@@ -274,4 +282,3 @@ def main():
         logger.exception(f"Failed to run the bot: {e}")
         # Non-zero exit so systemd's Restart=on-failure (and Docker's restart policy) bring it back.
         sys.exit(1)
-

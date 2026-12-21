@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import io
+from datetime import datetime
 from types import SimpleNamespace
 
 import aiohttp
@@ -13,56 +14,123 @@ from PIL import Image
 from plexbot.tautulli_wrapper import Tautulli
 
 MOVIE_PLAYING = {
-    "session_id": "abc", "session_key": "1", "media_type": "movie", "state": "playing",
-    "friendly_name": "Alice", "username": "alice", "user_thumb": "https://plex.tv/users/1/avatar",
-    "title": "The Matrix", "full_title": "The Matrix", "year": "1999", "rating_key": "101",
-    "thumb": "/library/metadata/101/thumb/1", "art": "/library/metadata/101/art/1",
-    "bif_thumb": "/library/parts/55/indexes/sd/600000", "indexes": 1,
-    "view_offset": "600000", "duration": "8160000",
-    "transcode_decision": "direct play", "video_decision": "direct play", "audio_decision": "direct play",
-    "video_full_resolution": "1080p", "stream_video_full_resolution": "1080p", "video_codec": "h264",
-    "audio_codec": "eac3", "audio_channel_layout": "5.1(side)",
-    "player": "Living Room", "product": "Plex for Roku", "platform": "Roku",
-    "location": "lan", "bandwidth": "12000",
+    "session_id": "abc",
+    "session_key": "1",
+    "media_type": "movie",
+    "state": "playing",
+    "friendly_name": "Alice",
+    "username": "alice",
+    "user_thumb": "https://plex.tv/users/1/avatar",
+    "title": "The Matrix",
+    "full_title": "The Matrix",
+    "year": "1999",
+    "rating_key": "101",
+    "thumb": "/library/metadata/101/thumb/1",
+    "art": "/library/metadata/101/art/1",
+    "bif_thumb": "/library/parts/55/indexes/sd/600000",
+    "indexes": 1,
+    "view_offset": "600000",
+    "duration": "8160000",
+    "transcode_decision": "direct play",
+    "video_decision": "direct play",
+    "audio_decision": "direct play",
+    "video_full_resolution": "1080p",
+    "stream_video_full_resolution": "1080p",
+    "video_codec": "h264",
+    "audio_codec": "eac3",
+    "audio_channel_layout": "5.1(side)",
+    "player": "Living Room",
+    "product": "Plex for Roku",
+    "platform": "Roku",
+    "location": "lan",
+    "bandwidth": "12000",
 }
 
 EPISODE_PAUSED = {
-    "session_id": "def", "session_key": "2", "media_type": "episode", "state": "paused",
-    "friendly_name": "Bob", "username": "bob", "user_thumb": "",
-    "title": "Hello, Ms. Cobel", "grandparent_title": "Severance", "parent_media_index": "1",
-    "media_index": "2", "year": "2022", "rating_key": "202",
-    "thumb": "/library/metadata/202/thumb/1", "grandparent_thumb": "/library/metadata/200/thumb/1",
-    "art": "/library/metadata/200/art/1", "bif_thumb": "", "indexes": 0,
-    "view_offset": "100000", "duration": "3000000",
-    "transcode_decision": "transcode", "video_decision": "transcode", "audio_decision": "copy",
-    "video_full_resolution": "4k", "stream_video_full_resolution": "1080p", "video_codec": "hevc",
-    "audio_codec": "truehd", "audio_channel_layout": "7.1",
-    "subtitle_codec": "srt", "subtitle_language": "English", "subtitle_decision": "burn",
-    "player": "Bob's iPhone", "product": "Plex for iOS", "platform": "iOS",
-    "location": "wan", "bandwidth": "8000",
+    "session_id": "def",
+    "session_key": "2",
+    "media_type": "episode",
+    "state": "paused",
+    "friendly_name": "Bob",
+    "username": "bob",
+    "user_thumb": "",
+    "title": "Hello, Ms. Cobel",
+    "grandparent_title": "Severance",
+    "parent_media_index": "1",
+    "media_index": "2",
+    "year": "2022",
+    "rating_key": "202",
+    "thumb": "/library/metadata/202/thumb/1",
+    "grandparent_thumb": "/library/metadata/200/thumb/1",
+    "art": "/library/metadata/200/art/1",
+    "bif_thumb": "",
+    "indexes": 0,
+    "view_offset": "100000",
+    "duration": "3000000",
+    "transcode_decision": "transcode",
+    "video_decision": "transcode",
+    "audio_decision": "copy",
+    "video_full_resolution": "4k",
+    "stream_video_full_resolution": "1080p",
+    "video_codec": "hevc",
+    "audio_codec": "truehd",
+    "audio_channel_layout": "7.1",
+    "subtitle_codec": "srt",
+    "subtitle_language": "English",
+    "subtitle_decision": "burn",
+    "player": "Bob's iPhone",
+    "product": "Plex for iOS",
+    "platform": "iOS",
+    "location": "wan",
+    "bandwidth": "8000",
 }
 
 TRACK_PLAYING = {
-    "session_id": "ghi", "media_type": "track", "state": "playing", "friendly_name": "Cara",
-    "username": "cara", "title": "Bye Bye Bye", "grandparent_title": "*NSYNC",
-    "parent_thumb": "/library/metadata/300/thumb/1", "thumb": "/library/metadata/301/thumb/1",
-    "view_offset": "60000", "duration": "200000", "transcode_decision": "direct play",
-    "audio_codec": "flac", "audio_channel_layout": "stereo", "player": "Desktop", "location": "lan",
+    "session_id": "ghi",
+    "media_type": "track",
+    "state": "playing",
+    "friendly_name": "Cara",
+    "username": "cara",
+    "title": "Bye Bye Bye",
+    "grandparent_title": "*NSYNC",
+    "parent_thumb": "/library/metadata/300/thumb/1",
+    "thumb": "/library/metadata/301/thumb/1",
+    "view_offset": "60000",
+    "duration": "200000",
+    "transcode_decision": "direct play",
+    "audio_codec": "flac",
+    "audio_channel_layout": "stereo",
+    "player": "Desktop",
+    "location": "lan",
 }
 
 LIVE_TV = {
-    "session_id": "jkl", "media_type": "clip", "state": "playing", "username": "dan",
-    "title": "News at Ten", "view_offset": "0", "duration": "0", "thumb": "",
-    "transcode_decision": "", "location": "wan",
+    "session_id": "jkl",
+    "media_type": "clip",
+    "state": "playing",
+    "username": "dan",
+    "title": "News at Ten",
+    "view_offset": "0",
+    "duration": "0",
+    "thumb": "",
+    "transcode_decision": "",
+    "location": "wan",
 }
 
-MARKDOWN_TITLE = dict(MOVIE_PLAYING, session_id="mno", friendly_name="_eve_", title="**Bold** _Live_")
+MARKDOWN_TITLE = dict(
+    MOVIE_PLAYING, session_id="mno", friendly_name="_eve_", title="**Bold** _Live_"
+)
 
 
 def many_sessions(n: int) -> list:
     return [
-        dict(MOVIE_PLAYING, session_id=f"s{i}", friendly_name=f"User {i}", username=f"user{i}",
-             title=f"Film {i}")
+        dict(
+            MOVIE_PLAYING,
+            session_id=f"s{i}",
+            friendly_name=f"User {i}",
+            username=f"user{i}",
+            title=f"Film {i}",
+        )
         for i in range(n)
     ]
 
@@ -86,19 +154,51 @@ class FakeTautulli:
         self.sessions = list(sessions or [])
         self.reachable = reachable
         self.terminated = []
-        self.history, self.history_reachable, self.history_calls = [], True, []
+        self.history = []
+        self.history_reachable = True
+        self.history_calls = []
+        self._pms_identifier = None
+        self._zone = None
+
+        # Library data for the media commands: metadata by rating key, plus per-item stats.
+        self.metadata = {}
+        self.user_stats = {}
+        self.watch_time = {}
+        self.libraries = []
+        self.library_items = {}  # section_id -> rows
+        self.recently_added = []
+        self.recent_calls = []
+
+        # Stats data: home stats by stat_id, library tables, users and settings.
+        self.home_stats = {}
+        self.home_stats_calls = []
+        self.libraries_table = []
+        self.users = []
+        self.settings = {"default_timezone": "UTC"}
 
     def _ok(self, data):
         return {"response": {"result": "success", "data": data}} if self.reachable else None
 
     async def get_activity(self):
         bandwidth = sum(int(s.get("bandwidth") or 0) for s in self.sessions)
-        return self._ok({"sessions": self.sessions, "stream_count": len(self.sessions),
-                         "total_bandwidth": bandwidth})
+        return self._ok(
+            {
+                "sessions": self.sessions,
+                "stream_count": len(self.sessions),
+                "total_bandwidth": bandwidth,
+            }
+        )
 
     async def get_server_info(self):
-        return self._ok({"pms_identifier": "srv1", "pms_name": "Home", "pms_version": "1.41.0",
-                         "pms_platform": "Linux", "pms_plexpass": 1})
+        return self._ok(
+            {
+                "pms_identifier": "srv1",
+                "pms_name": "Home",
+                "pms_version": "1.41.0",
+                "pms_platform": "Linux",
+                "pms_plexpass": 1,
+            }
+        )
 
     async def get_history(self, params=None):
         self.history_calls.append(params)
@@ -106,16 +206,14 @@ class FakeTautulli:
             return None
         rows = self.history
         if params and "start" in params:  # a paged request (Tautulli.get_history_rows)
-            rows = rows[params["start"]:params["start"] + params["length"]]
+            rows = rows[params["start"] : params["start"] + params["length"]]
         return self._ok({"data": rows})
 
     get_history_rows = Tautulli.get_history_rows
     get_library_media_rows = Tautulli.get_library_media_rows
     _all_rows = Tautulli._all_rows
     server_id = Tautulli.server_id
-    _pms_identifier = None
     server_timezone = Tautulli.server_timezone
-    _zone = None
     check_response = staticmethod(Tautulli.check_response)
     get_response_data = staticmethod(Tautulli.get_response_data)
 
@@ -124,18 +222,15 @@ class FakeTautulli:
         self.sessions = [s for s in self.sessions if s.get("session_id") != session_id]
         return 200
 
-    # Library data for the media commands: metadata by rating key, plus per-item stats.
-    metadata: dict = {}
-    user_stats: dict = {}
-    watch_time: dict = {}
-    libraries: list = []
-    library_items: dict = {}  # section_id -> rows
-    recently_added: list = []
-    recent_calls: list = []
-
     async def get_metadata(self, rating_key):
-        if self.reachable and str(rating_key) not in self.metadata:  # Tautulli's answer for a removed title
-            return {"response": {"result": "error", "message": "Unable to retrieve metadata.", "data": {}}}
+        if self.reachable and str(rating_key) not in self.metadata:
+            return {
+                "response": {
+                    "result": "error",
+                    "message": "Unable to retrieve metadata.",
+                    "data": {},
+                }
+            }
         return self._ok(self.metadata.get(str(rating_key)))
 
     async def get_item_user_stats(self, rating_key, params=None):
@@ -147,20 +242,16 @@ class FakeTautulli:
     async def get_libraries(self):
         return self._ok(self.libraries)
 
-    async def get_library_media_info(self, section_id=None, search=None, length=50, start=0, **kwargs):
+    async def get_library_media_info(
+        self, section_id=None, search=None, length=50, start=0, **kwargs
+    ):
         rows = self.library_items.get(str(section_id), [])
         if search:
             rows = [r for r in rows if search.lower() in r.get("title", "").lower()]
-        return self._ok({"data": rows[start:start + length]})
-
-    # Stats data: home stats by stat_id, library tables and users.
-    home_stats: dict = {}
-    home_stats_calls: list = []
-    libraries_table: list = []
-    users: list = []
+        return self._ok({"data": rows[start : start + length]})
 
     async def get_home_stats(self, params=None):
-        self.home_stats_calls = self.home_stats_calls + [params]
+        self.home_stats_calls.append(params)
         return self._ok({"rows": self.home_stats.get(params["stat_id"], [])})
 
     async def get_libraries_table(self):
@@ -169,18 +260,16 @@ class FakeTautulli:
     async def get_users(self):
         return self._ok(self.users)
 
-    settings: dict = {"default_timezone": "UTC"}
-
     async def get_settings(self):
         return self._ok(self.settings)
 
     async def get_recently_added(self, count, media_type=None):
-        self.recent_calls = self.recent_calls + [(count, media_type)]
+        self.recent_calls.append((count, media_type))
         return self._ok({"recently_added": self.recently_added[:count]})
 
 
 class FakeTMDB:
-    """Stands in for tautulli_wrapper.TMDB: answers by (kind, tmdb id), or None when unknown or down."""
+    """Stands in for tautulli_wrapper.TMDB: answers by (kind, tmdb id), or None when down."""
 
     def __init__(self, titles=None, pages=None, shows=None, reachable=True):
         self.titles, self.pages, self.shows = titles or {}, pages or {}, shows or {}
@@ -204,7 +293,7 @@ class FakeTMDB:
 
 
 class FakeSonarr:
-    """Stands in for tautulli_wrapper.Sonarr: the calendar's episodes, or None when it's down."""
+    """Stands in for tautulli_wrapper.Sonarr: the calendar's episodes, or None when down."""
 
     def __init__(self, items=None, reachable=True):
         self.items, self.reachable = list(items or []), reachable
@@ -219,17 +308,21 @@ class FakeSonarr:
 
 
 class FakeRadarr(FakeSonarr):
-    """Stands in for tautulli_wrapper.Radarr: like Radarr, only movies with a release from start to end."""
+    """Stands in for tautulli_wrapper.Radarr: movies with a release from start to end."""
 
     async def calendar(self, start, end):
-        from datetime import datetime
-
         movies = await super().calendar(start, end)
         if movies is None:
             return None
-        return [movie for movie in movies
-                if any(start <= datetime.fromisoformat(movie[field]) <= end
-                       for field in ("inCinemas", "digitalRelease", "physicalRelease") if movie.get(field))]
+        return [
+            movie
+            for movie in movies
+            if any(
+                start <= datetime.fromisoformat(movie[field]) <= end
+                for field in ("inCinemas", "digitalRelease", "physicalRelease")
+                if movie.get(field)
+            )
+        ]
 
 
 class FakeHTTPSession:
@@ -285,11 +378,15 @@ class Recorder:
         recorder = self
 
         async def defer(self, *, ephemeral=False, with_message=False):
-            recorder.calls.append(("defer", {"ephemeral": ephemeral, "with_message": with_message}))
+            recorder.calls.append(
+                ("defer", {"ephemeral": ephemeral, "with_message": with_message})
+            )
 
         def is_done(self):
-            return any(kind in ("defer", "send_message", "edit_message", "send_modal")
-                       for kind, _ in recorder.calls)
+            return any(
+                kind in ("defer", "send_message", "edit_message", "send_modal")
+                for kind, _ in recorder.calls
+            )
 
         async def send_message(self, content=None, **kwargs):
             recorder.calls.append(("send_message", dict(kwargs, content=content)))
@@ -321,7 +418,9 @@ class Recorder:
         monkeypatch.setattr(nextcord.InteractionResponse, "edit_message", edit_message)
         monkeypatch.setattr(nextcord.InteractionResponse, "send_modal", send_modal)
         monkeypatch.setattr(nextcord.Interaction, "edit_original_message", edit_original_message)
-        monkeypatch.setattr(nextcord.Interaction, "delete_original_message", delete_original_message)
+        monkeypatch.setattr(
+            nextcord.Interaction, "delete_original_message", delete_original_message
+        )
         monkeypatch.setattr(nextcord.Message, "edit", clicked_message_edit)
         monkeypatch.setattr(nextcord.Interaction, "followup", property(lambda self: Followup()))
 
@@ -332,77 +431,70 @@ class Recorder:
         return next(kwargs for k, kwargs in reversed(self.calls) if k == kind)
 
 
-def build_bot(tautulli):
-    """A PlexBot with ServerCommands loaded the way setup_hook does, without connecting."""
-    from plexbot.cogs.server_commands import ServerCommands
+def build_cog_bot(cog_class, tautulli, *, items=None, tmdb=None, sonarr=None, radarr=None):
+    """A PlexBot with `cog_class` loaded and any background loops stopped, without connecting."""
     from plexbot.bot import PlexBot, install_slash_groups
-
-    bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None,
-                  default_guild_ids=[GUILD_ID])
-    bot.shared_resources = {"tautulli": tautulli}
-    bot._connection.application_id = 999
-    install_slash_groups(bot)
-    cog = ServerCommands(bot)
-    cog.status_task.cancel()
-    bot.add_cog(cog)
-    return bot, cog
-
-
-def _library_bot(cog_class, tautulli, items, tmdb, sonarr=None, radarr=None):
-    """A PlexBot with `cog_class` loaded, a fresh media cache holding `items`, and these API clients."""
-    from datetime import datetime
-
     from plexbot.media_cache import MediaCache
-    from plexbot.bot import PlexBot, install_slash_groups
 
-    cache = MediaCache(tautulli)
-    cache.media_items = {str(item["rating_key"]): item for item in items}
-    cache.last_updated = datetime.now()
-    bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None,
-                  default_guild_ids=[GUILD_ID])
-    bot.shared_resources = {"tautulli": tautulli, "media_cache": cache, "tmdb": tmdb, "sonarr": sonarr,
-                            "radarr": radarr}
+    resources = {"tautulli": tautulli}
+    if items is not None:
+        cache = MediaCache(tautulli)
+        cache.media_items = {str(item["rating_key"]): item for item in items}
+        cache.last_updated = datetime.now()
+        resources.update(media_cache=cache, tmdb=tmdb, sonarr=sonarr, radarr=radarr)
+    bot = PlexBot(
+        command_prefix=commands.when_mentioned,
+        intents=nextcord.Intents.default(),
+        help_command=None,
+        default_guild_ids=[GUILD_ID],
+    )
+    bot.shared_resources = resources
     bot._connection.application_id = 999
     install_slash_groups(bot)
     cog = cog_class(bot)
+    for loop_name in ("status_task", "move_top_roles"):
+        loop = getattr(cog, loop_name, None)
+        if loop is not None:
+            loop.cancel()
     bot.add_cog(cog)
     return bot, cog
+
+
+def build_bot(tautulli):
+    """A PlexBot with ServerCommands loaded the way setup_hook does, without connecting."""
+    from plexbot.cogs.server_commands import ServerCommands
+
+    return build_cog_bot(ServerCommands, tautulli)
 
 
 def build_media_bot(tautulli, items=(), tmdb=None):
     """A PlexBot with MediaCommands loaded."""
     from plexbot.cogs.media_commands import MediaCommands
 
-    return _library_bot(MediaCommands, tautulli, items, tmdb)
+    return build_cog_bot(MediaCommands, tautulli, items=items, tmdb=tmdb)
 
 
 def build_upcoming_bot(tautulli, tmdb, items=(), sonarr=None, radarr=None):
     """A PlexBot with Upcoming loaded."""
     from plexbot.cogs.upcoming import Upcoming
 
-    return _library_bot(Upcoming, tautulli, items, tmdb, sonarr, radarr)
+    return build_cog_bot(
+        Upcoming, tautulli, items=items, tmdb=tmdb, sonarr=sonarr, radarr=radarr
+    )
 
 
 def build_wrapped_bot(tautulli, items=()):
     """A PlexBot with only Wrapped loaded: it reads plays without the charts cog."""
     from plexbot.cogs.wrapped import Wrapped
 
-    return _library_bot(Wrapped, tautulli, items, tmdb=None)
+    return build_cog_bot(Wrapped, tautulli, items=items)
 
 
 def build_stats_bot(tautulli):
     """A PlexBot with PlexStats loaded."""
     from plexbot.cogs.plex_stats import PlexStats
-    from plexbot.bot import PlexBot, install_slash_groups
 
-    bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None,
-                  default_guild_ids=[GUILD_ID])
-    bot.shared_resources = {"tautulli": tautulli}
-    bot._connection.application_id = 999
-    install_slash_groups(bot)
-    cog = PlexStats(bot)
-    bot.add_cog(cog)
-    return bot, cog
+    return build_cog_bot(PlexStats, tautulli)
 
 
 def interaction(bot, **kwargs):
@@ -412,28 +504,58 @@ def interaction(bot, **kwargs):
 
 def member_payload(user_id=42, permissions="0", roles=()):
     return {
-        "user": {"id": str(user_id), "username": f"user{user_id}", "discriminator": "0", "avatar": None},
-        "roles": [str(r) for r in roles], "joined_at": "2020-01-01T00:00:00+00:00",
-        "deaf": False, "mute": False, "permissions": permissions, "flags": 0,
+        "user": {
+            "id": str(user_id),
+            "username": f"user{user_id}",
+            "discriminator": "0",
+            "avatar": None,
+        },
+        "roles": [str(r) for r in roles],
+        "joined_at": "2020-01-01T00:00:00+00:00",
+        "deaf": False,
+        "mute": False,
+        "permissions": permissions,
+        "flags": 0,
     }
 
 
-def component_payload(custom_id, *, component_type=2, values=None, member=None, message_id=MESSAGE_ID):
+def component_payload(
+    custom_id, *, component_type=2, values=None, member=None, message_id=MESSAGE_ID
+):
     """A button (type 2) or select (type 3) click as Discord sends it over the gateway."""
     data = {"custom_id": custom_id, "component_type": component_type}
     if values is not None:
         data["values"] = values
     return {
-        "id": "1", "application_id": "999", "type": 3, "token": "tok", "version": 1,
-        "guild_id": str(GUILD_ID), "channel_id": "777", "locale": "en-US", "app_permissions": "0",
-        "entitlements": [], "authorizing_integration_owners": {},
+        "id": "1",
+        "application_id": "999",
+        "type": 3,
+        "token": "tok",
+        "version": 1,
+        "guild_id": str(GUILD_ID),
+        "channel_id": "777",
+        "locale": "en-US",
+        "app_permissions": "0",
+        "entitlements": [],
+        "authorizing_integration_owners": {},
         "member": member or member_payload(),
         "message": {
-            "id": str(message_id), "channel_id": "777", "type": 0, "content": "",
+            "id": str(message_id),
+            "channel_id": "777",
+            "type": 0,
+            "content": "",
             "author": {"id": "999", "username": "bot", "discriminator": "0", "avatar": None},
-            "attachments": [], "embeds": [], "mentions": [], "mention_roles": [], "pinned": False,
-            "mention_everyone": False, "tts": False, "timestamp": "2026-10-14T00:00:00+00:00",
-            "edited_timestamp": None, "flags": 0, "components": [],
+            "attachments": [],
+            "embeds": [],
+            "mentions": [],
+            "mention_roles": [],
+            "pinned": False,
+            "mention_everyone": False,
+            "tts": False,
+            "timestamp": "2026-10-14T00:00:00+00:00",
+            "edited_timestamp": None,
+            "flags": 0,
+            "components": [],
         },
         "data": data,
     }
@@ -445,7 +567,9 @@ async def settle():
         await asyncio.sleep(0.01)
 
 
-# Re-exported for tests that need a plain object with guild permissions.
 def permissions_user(admin=False, user_id=42, role_ids=()):
-    return SimpleNamespace(id=user_id, roles=[SimpleNamespace(id=r) for r in role_ids],
-                           guild_permissions=SimpleNamespace(administrator=admin))
+    return SimpleNamespace(
+        id=user_id,
+        roles=[SimpleNamespace(id=r) for r in role_ids],
+        guild_permissions=SimpleNamespace(administrator=admin),
+    )

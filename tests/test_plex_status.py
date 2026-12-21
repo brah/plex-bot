@@ -9,7 +9,12 @@ SUMMARY = {
     "status": {"indicator": "none", "description": "All Systems Operational"},
     "components": [
         {"id": "c2", "name": "Plex website (www.plex.tv)", "status": "operational", "position": 1},
-        {"id": "c1", "name": "Authentication and API server (plex.tv)", "status": "operational", "position": 0},
+        {
+            "id": "c1",
+            "name": "Authentication and API server (plex.tv)",
+            "status": "operational",
+            "position": 0,
+        },
         {"id": "c3", "name": "Subtitles search", "status": "operational", "position": 2},
         {"id": "c4", "name": "Relay service", "status": "operational", "position": 3},
     ],
@@ -20,7 +25,9 @@ INCIDENT_WIDGET = {
     "ongoing_incidents": [{
         "id": "i1", "name": "Slow subtitle results", "status": "investigating",
         "url": "https://status.plex.tv/incidents/i1", "current_worst_impact": "degraded_performance",
-        "affected_components": [{"id": "c3", "name": "Subtitles search", "current_status": "degraded_performance"}],
+        "affected_components": [
+            {"id": "c3", "name": "Subtitles search", "current_status": "degraded_performance"}
+        ],
         "last_update_at": "2026-10-14T18:51:36.404Z", "last_update_message": "Looking into it.",
     }],
     "in_progress_maintenances": [{

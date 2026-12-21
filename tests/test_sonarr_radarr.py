@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from fakes import FakeHTTPSession
+
 from plexbot.tautulli_wrapper import Sonarr
 
 START = datetime(2026, 10, 22, tzinfo=timezone.utc) - timedelta(hours=2)  # midnight in Berlin

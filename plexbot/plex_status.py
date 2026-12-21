@@ -96,20 +96,33 @@ def parse_status(summary: Optional[dict], widget: Optional[dict]) -> Optional[Pl
     components = (summary or {}).get("components") or []
     if not components:
         return None
-    components = sorted(components, key=lambda c: c.get("position") if c.get("position") is not None else 1e9)
+    components = sorted(
+        components, key=lambda c: c.get("position") if c.get("position") is not None else 1e9
+    )
     statuses = {c.get("id"): c.get("status") or OPERATIONAL for c in components}
 
     incidents = []
     widget = widget or {}
     for event in widget.get("ongoing_incidents") or []:
-        incidents.append(Incident(event.get("name") or "Incident", event.get("url"),
-                                  _parse_time(event.get("last_update_at"))))
+        incidents.append(
+            Incident(
+                event.get("name") or "Incident",
+                event.get("url"),
+                _parse_time(event.get("last_update_at")),
+            )
+        )
         for component in event.get("affected_components") or []:
             if component.get("id") in statuses and component.get("current_status"):
                 statuses[component["id"]] = component["current_status"]
     for event in widget.get("in_progress_maintenances") or []:
-        incidents.append(Incident(event.get("name") or "Maintenance", event.get("url"),
-                                  _parse_time(event.get("started_at")), maintenance=True))
+        incidents.append(
+            Incident(
+                event.get("name") or "Maintenance",
+                event.get("url"),
+                _parse_time(event.get("started_at")),
+                maintenance=True,
+            )
+        )
         for component in event.get("affected_components") or []:
             if statuses.get(component.get("id")) == OPERATIONAL:
                 statuses[component["id"]] = "under_maintenance"
@@ -118,7 +131,9 @@ def parse_status(summary: Optional[dict], widget: Optional[dict]) -> Optional[Pl
     return PlexStatus(
         indicator=status.get("indicator") or "none",
         description=status.get("description") or "Unknown",
-        services=[Service(c.get("name") or "Unnamed service", statuses[c.get("id")]) for c in components],
+        services=[
+            Service(c.get("name") or "Unnamed service", statuses[c.get("id")]) for c in components
+        ],
         incidents=incidents,
     )
 
@@ -130,7 +145,7 @@ async def _get_json(session: aiohttp.ClientSession, url: str) -> Optional[dict]:
                 logger.warning(f"Plex status page returned HTTP {response.status} for {url}")
                 return None
             return await response.json(content_type=None)
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
+    except (aiohttp.ClientError, TimeoutError, ValueError) as e:
         logger.warning(f"Could not fetch Plex service status from {url}: {e}")
         return None
 
@@ -139,7 +154,9 @@ async def fetch_status() -> Optional[PlexStatus]:
     """Both feeds, fetched concurrently; None if the service list can't be fetched."""
     timeout = aiohttp.ClientTimeout(total=10)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        summary, widget = await asyncio.gather(_get_json(session, SUMMARY_URL), _get_json(session, WIDGET_URL))
+        summary, widget = await asyncio.gather(
+            _get_json(session, SUMMARY_URL), _get_json(session, WIDGET_URL)
+        )
     return parse_status(summary, widget)
 
 
@@ -160,7 +177,10 @@ def card_summary(status: Optional[PlexStatus]) -> str:
 
 def services_card(status: PlexStatus, *, now: datetime) -> Reply:
     """Every service in the page's order, with its status, plus ongoing incidents."""
-    lines = [f"{s.icon} {s.name}" + (f" · {s.label}" if s.status != OPERATIONAL else "") for s in status.services]
+    lines = [
+        f"{s.icon} {s.name}" + (f" · {s.label}" if s.status != OPERATIONAL else "")
+        for s in status.services
+    ]
     embed = card(
         title="Plex services",
         description=truncate("\n".join(lines), Limits.DESCRIPTION),
@@ -176,4 +196,3 @@ def services_card(status: PlexStatus, *, now: datetime) -> Reply:
     embed.set_footer(text=f"{status.description} · from status.plex.tv")
     embed.timestamp = now
     return Reply([embed])
-

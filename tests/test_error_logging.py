@@ -4,11 +4,11 @@ import asyncio
 import logging
 
 import nextcord
-from nextcord.ext import commands
 import pytest
+from nextcord.ext import commands
 
-from plexbot.errors import LoggedModal, LoggedView
 from plexbot.bot import PlexBot
+from plexbot.errors import LoggedModal, LoggedView
 
 
 class FakeResponse:
@@ -39,7 +39,11 @@ class FakeInteraction:
 
 def test_event_handler_errors_are_logged(caplog):
     async def run():
-        bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None)
+        bot = PlexBot(
+            command_prefix=commands.when_mentioned,
+            intents=nextcord.Intents.default(),
+            help_command=None,
+        )
         try:
             raise RuntimeError("sync blew up")
         except RuntimeError:
@@ -171,8 +175,8 @@ def test_view_error_card_is_the_oops_state(monkeypatch):
 
 
 def test_slash_error_names_the_command(monkeypatch):
-    from plexbot.ui import embeds
     from plexbot.errors import ErrorHandler
+    from plexbot.ui import embeds
 
     monkeypatch.setattr(embeds, "mascot", lambda slot: None)
     sent = {}
@@ -182,7 +186,11 @@ def test_slash_error_names_the_command(monkeypatch):
             sent.update(kwargs, ephemeral=ephemeral)
 
     async def run():
-        bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None)
+        bot = PlexBot(
+            command_prefix=commands.when_mentioned,
+            intents=nextcord.Intents.default(),
+            help_command=None,
+        )
         interaction = FakeInteraction()
         interaction.response = Response()
         interaction.data = {"name": "plex", "options": [{"type": 1, "name": "status"}]}
@@ -195,8 +203,8 @@ def test_slash_error_names_the_command(monkeypatch):
 
 
 def test_slash_error_after_public_defer_replaces_the_placeholder(monkeypatch):
-    from plexbot.ui import embeds
     from plexbot.errors import ErrorHandler
+    from plexbot.ui import embeds
 
     monkeypatch.setattr(embeds, "mascot", lambda slot: None)
     deleted = []
@@ -205,7 +213,11 @@ def test_slash_error_after_public_defer_replaces_the_placeholder(monkeypatch):
         deleted.append(True)
 
     async def run():
-        bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None)
+        bot = PlexBot(
+            command_prefix=commands.when_mentioned,
+            intents=nextcord.Intents.default(),
+            help_command=None,
+        )
         interaction = FakeInteraction(responded=True)
         interaction.delete_original_message = delete_original_message
         interaction.data = {"name": "plex", "options": [{"type": 1, "name": "status"}]}
@@ -244,7 +256,11 @@ def test_a_sigterm_shutdown_closes_the_sessions_before_run_cleans_up(monkeypatch
     monkeypatch.setattr(commands.Bot, "close", disconnect)
 
     async def run():
-        bot = PlexBot(command_prefix=commands.when_mentioned, intents=nextcord.Intents.default(), help_command=None)
+        bot = PlexBot(
+            command_prefix=commands.when_mentioned,
+            intents=nextcord.Intents.default(),
+            help_command=None,
+        )
         running = asyncio.ensure_future(bot.start("token"))
         await asyncio.sleep(0)
         asyncio.get_running_loop().create_task(bot.close())  # what nextcord's SIGTERM handler does

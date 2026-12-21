@@ -5,7 +5,20 @@ from datetime import datetime, timezone
 import nextcord
 
 from plexbot.config import config
-from plexbot.ui.format import file_size, format_ms, is_truthy, join, plural, progress_bar, timestamp, to_int, truncate
+from plexbot.ui.format import (
+    file_size,
+    fit_blocks,
+    format_ms,
+    is_truthy,
+    join,
+    plural,
+    prefix_matches,
+    progress_bar,
+    timestamp,
+    to_int,
+    truncate,
+    unique_choices,
+)
 from plexbot.ui.theme import Colour, Limits, brand_colour, media_colour
 
 
@@ -92,8 +105,15 @@ class TestTheme:
     def test_brand_colour_accepts_hex_text(self, monkeypatch):
         values = {}
         monkeypatch.setattr(config, "get", lambda section, key, default=None: values.get(key, default))
-        for setting, expected in [(0x112233, 0x112233), ("#E5A00D", 0xE5A00D), ("0x4A90D9", 0x4A90D9),
-                                  ("orange", Colour.MOVIE), ("#FFFFFFFF", Colour.MOVIE), (True, Colour.MOVIE)]:
+        cases = [
+            (0x112233, 0x112233),
+            ("#E5A00D", 0xE5A00D),
+            ("0x4A90D9", 0x4A90D9),
+            ("orange", Colour.MOVIE),
+            ("#FFFFFFFF", Colour.MOVIE),
+            (True, Colour.MOVIE),
+        ]
+        for setting, expected in cases:
             values["plex_embed_color"] = setting
             assert brand_colour() == expected, setting
         nextcord.Embed(colour=brand_colour())  # an embed accepts it
@@ -120,3 +140,16 @@ def test_day_label():
     assert day_label(date(2026, 10, 22), today) == "Today"
     assert day_label(date(2026, 10, 23), today) == "Tomorrow"
     assert day_label(date(2026, 10, 24), today) == "Saturday 24 Oct"
+
+
+def test_unique_choices_and_prefix_matches_and_fit_blocks():
+    assert unique_choices([("Dune", "1"), ("Dune", "2"), ("Dune", "3")], limit=2) == {
+        "Dune": "1",
+        "Dune #2": "2",
+    }
+    assert prefix_matches(["The Matrix", "Mad Max", "Climax"], "ma") == ["Mad Max", "The Matrix", "Climax"]
+    assert fit_blocks(["aaa", "bbb", "ccc"], budget=7, overflow=lambda rest: f"+{rest}") == [
+        "aaa",
+        "bbb",
+        "+1",
+    ]

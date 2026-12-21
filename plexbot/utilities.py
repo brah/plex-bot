@@ -9,12 +9,40 @@ import shutil
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from nextcord.utils import escape_markdown
 
 from plexbot.config import config
-from plexbot.ui.format import to_int
+from plexbot.ui.format import format_duration, to_int
+
+__all__ = [
+    "FINISHED_MOVIE_SECONDS",
+    "ITEM_KEYS",
+    "LinkResult",
+    "MappingsUnavailable",
+    "RedactSecrets",
+    "UserMappings",
+    "config_secrets",
+    "favourite_genres",
+    "format_duration",
+    "history_work_key",
+    "history_work_title",
+    "ignored_usernames",
+    "library_totals",
+    "mapped_discord_user",
+    "normalise_mappings",
+    "play_seconds",
+    "plex_username",
+    "redact",
+    "save_top_role_ids",
+    "top_role_ids",
+    "viewer_avatar",
+    "viewer_mention",
+    "viewer_name",
+    "watched_keys",
+    "write_safely",
+]
 
 logger = logging.getLogger("plexbot.utilities")
 
@@ -49,20 +77,24 @@ class RedactSecrets(logging.Filter):
     """Scrubs secrets from every record before a handler writes it (console, plexbot.log, journald)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if getattr(record, "_plexbot_redacted", False):
+            return True
         secrets = config_secrets()
         record.msg, record.args = redact(record.getMessage(), secrets), None
         if record.exc_info or record.exc_text:
             # Formatters reuse exc_text, so the traceback is redacted once for every handler.
             text = record.exc_text or logging.Formatter().formatException(record.exc_info)
             record.exc_text = redact(text, secrets)
+        record._plexbot_redacted = True
         return True
 
 
-def _write_safely(path: Path, text: str) -> None:
+def write_safely(path: Path, text: str) -> None:
     """Write a temporary file and swap it in, so a crash can't leave half a file. Raises OSError.
 
     A Docker single-file bind mount can't be swapped, so then it writes in place after a .bak copy.
     """
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(text, encoding="utf-8")
     try:
@@ -72,6 +104,9 @@ def _write_safely(path: Path, text: str) -> None:
             shutil.copyfile(path, path.with_name(path.name + ".bak"))
         path.write_text(text, encoding="utf-8")
         temporary.unlink(missing_ok=True)
+
+
+_write_safely = write_safely
 
 
 class MappingsUnavailable(Exception):
@@ -117,6 +152,9 @@ class UserMappings:
     """
 
     _mappings: Optional[List[Dict[str, Any]]] = None
+    _by_plex: Optional[Dict[str, Dict[str, Any]]] = None
+    _by_discord: Optional[Dict[str, Dict[str, Any]]] = None
+    _ignored: Optional[FrozenSet[str]] = None
     _mapping_file = "map.json"
     _unreadable = False  # the file exists but couldn't be read; saving is refused
     _unreadable_version = None  # the file's modified time when it couldn't be read
@@ -133,23 +171,32 @@ class UserMappings:
             return None
 
     @classmethod
+    def _set_mappings(cls, entries: List[Dict[str, Any]]) -> None:
+        cls._mappings = entries
+        cls._by_plex = {m["plex_username"]: m for m in entries}
+        cls._by_discord = {str(m["discord_id"]): m for m in entries if m.get("discord_id")}
+        cls._ignored = frozenset(m["plex_username"] for m in entries if m.get("ignore", False))
+
+    @classmethod
     def load_user_mappings(cls) -> List[Dict[str, Any]]:
-        """The mappings (read once, then kept in memory). An unreadable file is read again once it changes."""
+        """The mappings (read once, kept in memory). An unreadable file is retried once it changes."""
         if cls._mappings is None or (cls._unreadable and cls._version() != cls._unreadable_version):
             cls._unreadable = False
             try:
                 raw = json.loads(cls._path().read_text(encoding="utf-8"))
                 if not isinstance(raw, list):
                     raise ValueError("expected a JSON list")
-                cls._mappings = normalise_mappings(raw)
+                cls._set_mappings(normalise_mappings(raw))
                 logger.info("User mappings loaded successfully.")
             except FileNotFoundError:
-                cls._mappings = []
+                cls._set_mappings([])
             except (OSError, ValueError) as err:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
-                logger.error(f"Couldn't read {cls._mapping_file}; links and ignores are off until it's fixed: {err}")
+                logger.error(
+                    f"Couldn't read {cls._mapping_file}; links and ignores are off until fixed: {err}"
+                )
                 cls._unreadable = True
                 cls._unreadable_version = cls._version()
-                cls._mappings = []
+                cls._set_mappings([])
         return cls._mappings
 
     @classmethod
@@ -163,20 +210,25 @@ class UserMappings:
         if cls.is_unreadable():
             raise MappingsUnavailable(f"{cls._mapping_file} couldn't be read")
         data = normalise_mappings(data)
-        _write_safely(cls._path(), json.dumps(data, indent=4))
-        cls._mappings = data
+        write_safely(cls._path(), json.dumps(data, indent=4))
+        cls._set_mappings(data)
         logger.info("User mappings saved.")
 
     @classmethod
-    def get_mapping_by_discord_id(cls, discord_id: str) -> Dict[str, Any]:
+    def get_mapping_by_discord_id(cls, discord_id: str) -> Optional[Dict[str, Any]]:
         """Get the mapping for a given Discord ID."""
         mappings = cls.load_user_mappings()
-        return next((m for m in mappings if str(m.get("discord_id")) == str(discord_id)), None)
+        key = str(discord_id)
+        if mappings is cls._mappings and cls._by_discord is not None:
+            return cls._by_discord.get(key)
+        return next((m for m in mappings if str(m.get("discord_id")) == key), None)
 
     @classmethod
-    def get_mapping_by_plex_username(cls, plex_username: str) -> Dict[str, Any]:
+    def get_mapping_by_plex_username(cls, plex_username: str) -> Optional[Dict[str, Any]]:
         """Get the mapping for a given Plex username."""
         mappings = cls.load_user_mappings()
+        if mappings is cls._mappings and cls._by_plex is not None:
+            return cls._by_plex.get(plex_username)
         return next((m for m in mappings if m.get("plex_username") == plex_username), None)
 
     @classmethod
@@ -233,25 +285,43 @@ class UserMappings:
 
 _TOP_ROLE_KEYS = ("top_role_id", "second_role_id", "third_role_id")
 _TOP_ROLES_FILE = "top_roles.json"
+_top_roles_cache: Optional[Tuple[Tuple[str, int, int], List[int]]] = None
 
 
 def top_role_ids() -> List[int]:
-    """First, second and third place's role IDs, 0 for none: as /plexadmin roles saved them, else config's."""
+    """First, second and third place's role IDs (0 for none): from top_roles.json, else config."""
+    global _top_roles_cache
+    path = Path(_TOP_ROLES_FILE)
     try:
-        saved = json.loads(Path(_TOP_ROLES_FILE).read_text(encoding="utf-8"))
+        st = path.stat()
+        stamp = (str(path), st.st_mtime_ns, st.st_size)
+        if _top_roles_cache is not None and _top_roles_cache[0] == stamp:
+            return list(_top_roles_cache[1])
+        saved = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(saved, dict):
             raise ValueError("expected a JSON object")
-        return [to_int(saved.get(key)) for key in _TOP_ROLE_KEYS]
+        ids = [to_int(saved.get(key)) for key in _TOP_ROLE_KEYS]
+        _top_roles_cache = (stamp, ids)
+        return list(ids)
     except FileNotFoundError:
-        pass
+        _top_roles_cache = None
     except (OSError, ValueError) as err:
+        _top_roles_cache = None
         logger.error(f"Couldn't read {_TOP_ROLES_FILE}; using the role IDs in config: {err}")
     return [to_int(config.get("discord", key)) for key in _TOP_ROLE_KEYS]
 
 
 def save_top_role_ids(role_ids: List[int]) -> None:
     """Raises OSError."""
-    _write_safely(Path(_TOP_ROLES_FILE), json.dumps(dict(zip(_TOP_ROLE_KEYS, role_ids)), indent=4))
+    global _top_roles_cache
+    path = Path(_TOP_ROLES_FILE)
+    payload = dict(zip(_TOP_ROLE_KEYS, role_ids, strict=True))
+    write_safely(path, json.dumps(payload, indent=4))
+    try:
+        st = path.stat()
+        _top_roles_cache = ((str(path), st.st_mtime_ns, st.st_size), [to_int(r) for r in role_ids])
+    except OSError:
+        _top_roles_cache = None
 
 
 # --- Plex viewers as the Discord server knows them ---------------------------
@@ -264,17 +334,33 @@ def plex_username(row: Dict[str, Any]) -> Optional[str]:
 
 
 def play_seconds(row: Dict[str, Any]) -> int:
-    """How long a play ran, pauses left out (Tautulli's play_duration; older versions only send duration)."""
+    """How long a play ran, pauses left out (Tautulli's play_duration, else duration)."""
     return to_int(row.get("play_duration")) or to_int(row.get("duration"))
 
 
+def history_work_key(row: Dict[str, Any]) -> str:
+    """Grouping key for a movie or an episode's show in watch history."""
+    if row.get("media_type") == "episode":
+        return str(row.get("grandparent_rating_key") or row.get("grandparent_title") or "")
+    return str(row.get("rating_key") or row.get("title") or "")
+
+
+def history_work_title(row: Dict[str, Any], *, with_year: bool = False) -> str:
+    """Title of a movie or an episode's show in watch history."""
+    if row.get("media_type") == "episode":
+        return row.get("grandparent_title") or row.get("title") or "Unknown"
+    title = row.get("title") or "Unknown"
+    year = row.get("year") if with_year else None
+    return f"{title} ({year})" if year else str(title)
+
+
 # A movie play counts as watched again when Tautulli marks it watched and it ran this long (/plex hot,
-# /plex wrapped). Tautulli marks a play watched by where it ended, so resuming the last minutes doesn't count.
+# /plex wrapped). Tautulli marks a play watched by where it ended, so resuming the last minutes doesn't.
 # shortcut: history rows have no runtime, so movies under 45 minutes never count; use the media cache's.
 FINISHED_MOVIE_SECONDS = 45 * 60
 
 
-ITEM_KEYS = ("rating_key", "parent_rating_key", "grandparent_rating_key")  # the items a history row touches
+ITEM_KEYS = ("rating_key", "parent_rating_key", "grandparent_rating_key")  # items a history row touches
 _TOP_GENRES = 3
 
 
@@ -288,7 +374,7 @@ def favourite_genres(history: list, item_for) -> List[str]:
 
     item_for(rating_key) returns the media cache item or None.
     """
-    counts = Counter()
+    counts: Counter = Counter()
     for key in sorted(watched_keys(history)):  # sorted, so ties break the same way every time
         for genre in (item_for(key) or {}).get("genres") or []:
             counts[genre.lower()] += 1
@@ -297,7 +383,10 @@ def favourite_genres(history: list, item_for) -> List[str]:
 
 def ignored_usernames() -> set:
     """Plex users an admin marked as ignored (plex ignore): left out of stats and lists."""
-    return {m["plex_username"] for m in UserMappings.load_user_mappings() if m.get("ignore", False)}
+    mappings = UserMappings.load_user_mappings()
+    if mappings is UserMappings._mappings and UserMappings._ignored is not None:
+        return set(UserMappings._ignored)
+    return {m["plex_username"] for m in mappings if m.get("ignore", False)}
 
 
 def mapped_discord_user(bot, username: Optional[str]):
@@ -354,25 +443,3 @@ def library_totals(rows) -> dict:
             totals["artists"] += to_int(row.get("count"))
             totals["tracks"] += to_int(row.get("child_count"))
     return totals
-
-
-def format_duration(seconds: int) -> str:
-    """Format a number of seconds into a compact duration like '2d 5h 30m'.
-
-    Days/hours are omitted when zero; minutes are always shown when nothing else
-    is (so a sub-minute value renders as '0m'). This is the canonical duration
-    formatter used across the bot.
-    """
-    days, remainder = divmod(int(seconds), 86400)
-    hours, remainder = divmod(remainder, 3600)
-    minutes = remainder // 60
-
-    parts = []
-    if days:
-        parts.append(f"{days}d")
-    if hours:
-        parts.append(f"{hours}h")
-    if minutes or not parts:
-        parts.append(f"{minutes}m")
-    return " ".join(parts)
-

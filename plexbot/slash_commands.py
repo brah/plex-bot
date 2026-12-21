@@ -37,7 +37,11 @@ def is_admin(user, guild_id) -> bool:
         return True
     server_id = str(config.get("discord", "server_id") or "").strip()
     permissions = getattr(user, "guild_permissions", None)
-    return bool(server_id) and str(guild_id) == server_id and bool(permissions and permissions.administrator)
+    return (
+        bool(server_id)
+        and str(guild_id) == server_id
+        and bool(permissions and permissions.administrator)
+    )
 
 
 def admin_check(interaction: nextcord.Interaction) -> bool:

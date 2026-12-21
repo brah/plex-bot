@@ -1,6 +1,6 @@
 """Colour roles, Discord limits and the small emoji set shared by every response."""
 
-from plexbot.config import config
+from plexbot.config import config, parse_colour
 
 
 class Colour:
@@ -34,15 +34,8 @@ def brand_colour() -> int:
     JSON has no hex numbers, so hex text ("#E5A00D", "0xE5A00D") is accepted too; anything else
     falls back to Plex orange rather than breaking every embed.
     """
-    value = config.get("ui", "plex_embed_color")
-    if isinstance(value, str):
-        try:
-            value = int(value.strip().lstrip("#"), 16)
-        except ValueError:
-            return Colour.MOVIE
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 0xFFFFFF:
-        return Colour.MOVIE
-    return value
+    colour = parse_colour(config.get("ui", "plex_embed_color"))
+    return Colour.MOVIE if colour is None else colour
 
 
 def media_colour(media_type) -> int:
@@ -65,4 +58,5 @@ class Emoji:
     PAUSED = "⏸"
     BUFFERING = "⏳"
     BULLET = "•"
-    PLEX = "Plex Media Server"  # becomes the bot's :plex: emoji once bot.install_plex_emoji finds or uploads it
+    # Becomes the bot's :plex: emoji once bot.install_plex_emoji finds or uploads it.
+    PLEX = "Plex Media Server"

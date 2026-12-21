@@ -1,12 +1,37 @@
-"""config.json and PLEXBOT_* environment variables, read once at startup, with a default for every setting."""
+"""config.json and PLEXBOT_* environment variables, read once at startup, with a default for every
+setting."""
 
 import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("plexbot.config")
+
+
+class HexColour(int):
+    """An integer setting that also accepts 24-bit RGB hex strings ("#E5A00D", "0xE5A00D")."""
+
+
+def parse_colour(value: Any) -> Optional[int]:
+    """Parse an int or hex string as a 24-bit RGB colour (0..0xFFFFFF); None when invalid."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            if raw.startswith("#") or raw.lower().startswith("0x"):
+                value = int(raw.lstrip("#"), 16)
+            else:
+                value = int(raw)
+        except ValueError:
+            return None
+    if isinstance(value, int) and 0 <= value <= 0xFFFFFF:
+        return int(value)
+    return None
 
 
 class ConfigSection:
@@ -49,11 +74,14 @@ class Config:
         if config_path.exists():
             # Checked before it's kept: the log filter reads secrets from it on every line.
             try:
-                with open(config_path, "r", encoding="utf-8") as f:
+                with open(config_path, encoding="utf-8") as f:
                     loaded = json.load(f)
-                not_sections = [repr(name) for name, values in loaded.items() if not isinstance(values, dict)]
+                not_sections = [
+                    repr(name) for name, values in loaded.items() if not isinstance(values, dict)
+                ]
                 if not_sections:
-                    raise ValueError(f"each section must be {{...}}, but {', '.join(not_sections)} isn't")
+                    bad = ", ".join(not_sections)
+                    raise ValueError(f"each section must be {{...}}, but {bad} isn't")
             except Exception as e:
                 logger.error(f"Failed to load configuration from {config_file}: {e}")
                 return False
@@ -69,7 +97,8 @@ class Config:
             f"{section_name}.{key} ({env_name(section_name, key)})"
             for section_name, section in self._sections.items()
             for key in section.get_required_keys()
-            if not str(self._user_config.get(section_name, {}).get(key, "")).strip()  # blank counts as missing
+            # Blank text counts as missing.
+            if not str(self._user_config.get(section_name, {}).get(key, "")).strip()
         ]
         if missing_required:
             logger.error(f"Missing required configuration: {', '.join(missing_required)}")
@@ -79,13 +108,21 @@ class Config:
         return True
 
     def _type_file_values(self, config_file: str) -> None:
-        """Text in config.json for a setting that isn't text ("false", "3600") is read as the environment's is."""
+        """Text in config.json for a non-text setting ("false", "3600") is parsed like env vars."""
         for section_name, section in self._sections.items():
             values = self._user_config.get(section_name)
             if not isinstance(values, dict):
                 continue
             for key, (default, _description, _required) in section._values.items():
                 raw = values.get(key)
+                if isinstance(default, HexColour) and not isinstance(raw, str) and raw is not None:
+                    if parse_colour(raw) is None:
+                        del values[key]
+                        logger.error(
+                            f"Ignoring {section_name}.{key} in {config_file}: "
+                            f"{raw!r} isn't a valid 24-bit colour"
+                        )
+                    continue
                 if not isinstance(raw, str) or isinstance(default, str):
                     continue
                 del values[key]  # blank or unreadable text counts as unset, as in the environment
@@ -93,8 +130,10 @@ class Config:
                     try:
                         values[key] = parse_env_value(raw.strip(), default)
                     except ValueError:
-                        logger.error(f"Ignoring {section_name}.{key} in {config_file}: {raw!r} isn't a valid "
-                                     f"{type(default).__name__}")
+                        kind = "24-bit colour" if isinstance(default, HexColour) else type(default).__name__
+                        logger.error(
+                            f"Ignoring {section_name}.{key} in {config_file}: {raw!r} isn't a valid {kind}"
+                        )
 
     def _apply_environment(self, environ) -> None:
         """PLEXBOT_<SECTION>_<KEY> variables override config.json. Empty ones count as unset."""
@@ -110,17 +149,22 @@ class Config:
                 try:
                     value = parse_env_value(raw, default)
                 except ValueError:
-                    logger.error(f"Ignoring {name}: {raw!r} isn't a valid {type(default).__name__}")
+                    kind = "24-bit colour" if isinstance(default, HexColour) else type(default).__name__
+                    logger.error(f"Ignoring {name}: {raw!r} isn't a valid {kind}")
                     continue
                 self._user_config.setdefault(section_name, {})[key] = value
                 used.append(name)
         if used:
-            logger.info(f"Settings from the environment: {', '.join(used)}")  # names only: values hold secrets
-        for name in sorted(n for n in environ if n.upper().startswith("PLEXBOT_") and n.upper() not in known):
+            # Names only: values hold secrets.
+            logger.info(f"Settings from the environment: {', '.join(used)}")
+        unknown = sorted(
+            n for n in environ if n.upper().startswith("PLEXBOT_") and n.upper() not in known
+        )
+        for name in unknown:
             logger.warning(f"Unknown setting {name} ignored; check the spelling")
 
     def get(self, section: str, key: str) -> Any:
-        """The user's value, else the registered default. A setting that isn't registered raises KeyError."""
+        """The user's value, else the registered default. Unregistered settings raise KeyError."""
         default = self._sections[section]._values[key][0]
         return self._user_config.get(section, {}).get(key, default)
 
@@ -138,13 +182,13 @@ def parse_env_value(raw: str, default: Any) -> Any:
         if lowered in ("0", "false", "no", "off"):
             return False
         raise ValueError(raw)
+    if isinstance(default, HexColour):
+        colour = parse_colour(raw)
+        if colour is None:
+            raise ValueError(raw)
+        return colour
     if isinstance(default, int):
-        try:
-            return int(raw)
-        except ValueError:
-            if raw.startswith("#") or raw.lower().startswith("0x"):
-                return int(raw.lstrip("#"), 16)  # hex colours such as "#E5A00D"
-            raise
+        return int(raw)
     if isinstance(default, float):
         return float(raw)
     if isinstance(default, list):
@@ -160,9 +204,14 @@ def setup_default_config():
     """Register every setting the bot reads, with its default."""
     core = config.add_section("core", "Core bot settings")
     core.add("token", "", "Discord bot token", required=True)
-    core.add("prefix", "plex ", "Prefix of the old text commands, so they can point at their slash command")
-    core.add("legacy_text_commands", False,
-             "Answer old prefix commands with their slash name; needs Discord's Message Content intent")
+    core.add(
+        "prefix", "plex ", "Prefix of the old text commands, so they can point at their slash command"
+    )
+    core.add(
+        "legacy_text_commands",
+        False,
+        "Answer old prefix commands with their slash name; needs Discord's Message Content intent",
+    )
     core.add("log_level", "INFO", "Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)")
 
     tautulli = config.add_section("tautulli", "Tautulli API settings")
@@ -180,7 +229,11 @@ def setup_default_config():
     discord.add("top_role_id", 0, "Role ID for top Plex user")
     discord.add("second_role_id", 0, "Role ID for second Plex user")
     discord.add("third_role_id", 0, "Role ID for third Plex user")
-    discord.add("top_role_days", 7, "Days of watch time that decide the top-watcher roles, and /plex top's default")
+    discord.add(
+        "top_role_days",
+        7,
+        "Days of watch time that decide the top-watcher roles, and /plex top's default",
+    )
     discord.add(
         "stream_manager_ids",
         [],
@@ -195,7 +248,9 @@ def setup_default_config():
     qbit = config.add_section("qbittorrent", "qBittorrent settings")
     qbit.add("ip", "localhost", "qBittorrent WebUI IP")
     qbit.add("port", "8080", "qBittorrent WebUI port")
-    qbit.add("username", "", "qBittorrent WebUI username; blank when qBittorrent asks for no login")
+    qbit.add(
+        "username", "", "qBittorrent WebUI username; blank when qBittorrent asks for no login"
+    )
     qbit.add("password", "", "qBittorrent WebUI password")
 
     tmdb = config.add_section("tmdb", "TMDB API settings")
@@ -210,7 +265,11 @@ def setup_default_config():
     radarr.add("apikey", "", "Radarr API key (Settings > General)")
 
     ui = config.add_section("ui", "User interface settings")
-    ui.add("plex_embed_color", 0xE5A00D, 'Embed color: a number (15040013) or hex text ("#E5A00D")')
+    ui.add(
+        "plex_embed_color",
+        HexColour(0xE5A00D),
+        'Embed color: a number (15040013) or hex text ("#E5A00D")',
+    )
 
     cache = config.add_section("cache", "Cache settings")
     cache.add("update_interval", 3600, "Cache update interval in seconds (default 1 hour)")
