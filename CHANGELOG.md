@@ -19,6 +19,7 @@ What changed in each release, newest first. Releases are also on
 - `/plex watchers` no longer shows an ignored user under Last seen when nobody is watching.
 - `/plexadmin unlink` finds a Plex user in any letter case, or by their Plex or Discord name, like `/plexadmin link` and `/plexadmin ignore`.
 - `/plex movie` and `/plex tv` title suggestions list both copies when two editions share a title and year.
+- `/plex wrapped` reuses a year's play history across back-to-back runs instead of reading it from Tautulli every time.
 
 ### Changes
 

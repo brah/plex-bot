@@ -1,4 +1,4 @@
-"""/plex wrapped's numbers: rank, top show and movie, genres, habits and personality from a year of plays."""
+"""/plex wrapped's numbers: rank, top show and movie, genres, habits and personality from plays."""
 
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -16,8 +16,14 @@ def _play(when, user="sam", *, movie=None, show=None, episode=1, seconds=3600, w
     if movie:
         row.update(media_type="movie", rating_key=f"m-{movie}", title=movie, thumb=f"/t/{movie}")
     elif show:
-        row.update(media_type="episode", rating_key=f"{show}-{episode}", title=f"Episode {episode}",
-                   grandparent_rating_key=f"s-{show}", grandparent_title=show, grandparent_thumb=f"/t/{show}")
+        row.update(
+            media_type="episode",
+            rating_key=f"{show}-{episode}",
+            title=f"Episode {episode}",
+            grandparent_rating_key=f"s-{show}",
+            grandparent_title=show,
+            grandparent_thumb=f"/t/{show}",
+        )
     else:
         row.update(media_type="track", rating_key="t-1", title="Song")
     return when, row
@@ -63,9 +69,19 @@ def test_rank_counts_everyone_but_music():
 
 
 def test_top_show_and_biggest_night():
-    plays = [_play(datetime(2026, 3, 14, 19 + i // 3, tzinfo=timezone.utc), show="The Long Static", episode=i,
-                   seconds=2700) for i in range(7)]
-    plays += [_play(date(2026, 3, 15), show="The Long Static", episode=7 + i, seconds=2700) for i in range(2)]
+    plays = [
+        _play(
+            datetime(2026, 3, 14, 19 + i // 3, tzinfo=timezone.utc),
+            show="The Long Static",
+            episode=i,
+            seconds=2700,
+        )
+        for i in range(7)
+    ]
+    plays += [
+        _play(date(2026, 3, 15), show="The Long Static", episode=7 + i, seconds=2700)
+        for i in range(2)
+    ]
     show = _wrap(plays).top_show
     assert show.show.title == "The Long Static"
     assert (show.episodes, show.binge_episodes, show.binge_day) == (9, 7, date(2026, 3, 14))
@@ -73,10 +89,14 @@ def test_top_show_and_biggest_night():
 
 def test_top_movie_counts_finished_plays_only():
     days = _weekdays(6)
-    plays = [_play(days[0], movie="Night Ferry", seconds=7200), _play(days[1], movie="Night Ferry", seconds=7200),
-             _play(days[2], movie="Night Ferry", seconds=780),  # resumed for the last minutes: not again
-             _play(days[3], movie="Red Meridian", seconds=18000),
-             _play(days[4], show="Cold Open"), _play(days[5], show="Cold Open", episode=2)]
+    plays = [
+        _play(days[0], movie="Night Ferry", seconds=7200),
+        _play(days[1], movie="Night Ferry", seconds=7200),
+        _play(days[2], movie="Night Ferry", seconds=780),  # resumed for the last minutes: not again
+        _play(days[3], movie="Red Meridian", seconds=18000),
+        _play(days[4], show="Cold Open"),
+        _play(days[5], show="Cold Open", episode=2),
+    ]
     movie = _wrap(plays).top_movie
     assert (movie.movie.title, movie.finished, movie.movies) == ("Night Ferry", 2, 2)
 
@@ -95,8 +115,13 @@ def test_only_movies_has_no_top_show():
 
 def test_habit_order():
     days = _weekdays(10)
-    late = [_play(datetime.combine(d, datetime.min.time(), timezone.utc).replace(hour=23), movie=f"Late {i}")
-            for i, d in enumerate(days[:4])]
+    late = [
+        _play(
+            datetime.combine(d, datetime.min.time(), timezone.utc).replace(hour=23),
+            movie=f"Late {i}",
+        )
+        for i, d in enumerate(days[:4])
+    ]
     evening = [_play(d, show="Cold Open", episode=i) for i, d in enumerate(days[4:])]
     assert _wrap(late + evening).habit == ("Night owl", "40% of your plays started after 10 pm.")
     assert _wrap([_play(d, show="Cold Open", episode=i) for i, d in enumerate(days)]).habit == (
@@ -105,8 +130,15 @@ def test_habit_order():
 
 def test_personality_order():
     # One show, 6 episodes a day on 3 days: Loyalist applies too, but Binger comes first.
-    binge = [_play(datetime.combine(d, datetime.min.time(), timezone.utc).replace(hour=14 + i),
-                   show="Cold Open", episode=n * 6 + i) for n, d in enumerate(_weekdays(3)) for i in range(6)]
+    binge = [
+        _play(
+            datetime.combine(d, datetime.min.time(), timezone.utc).replace(hour=14 + i),
+            show="Cold Open",
+            episode=n * 6 + i,
+        )
+        for n, d in enumerate(_weekdays(3))
+        for i in range(6)
+    ]
     assert _wrap(binge).personality == ("The Binger", "3 days with 6 or more episodes of one show.")
     days = _weekdays(30)
     explorer = [_play(d, show=f"Show {i}") for i, d in enumerate(days[:15])]
@@ -129,7 +161,10 @@ def test_genres_and_genre_posters():
 
 
 def test_firsts_lasts_and_busiest_month():
-    plays = [_play(date(2026, 1, 2), movie="Harbour Lights"), _play(date(2026, 10, 27), movie="Night Ferry")]
+    plays = [
+        _play(date(2026, 1, 2), movie="Harbour Lights"),
+        _play(date(2026, 10, 27), movie="Night Ferry"),
+    ]
     plays += [_play(date(2026, 3, 2 + i), show="Cold Open", episode=i) for i in range(4)]
     year = _wrap(plays)
     assert (year.first.title, year.first.day, year.first.poster) == ("Harbour Lights", date(2026, 1, 2),

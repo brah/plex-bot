@@ -4,11 +4,19 @@ import io
 from dataclasses import replace
 from datetime import date
 
+from fakes import _png
 from PIL import Image
 
-from plexbot.ui.wrapped import SIZE, body_lines, duration_words, fit_lines, headline_font, hours_headline, story
+from plexbot.ui.wrapped import (
+    SIZE,
+    body_lines,
+    duration_words,
+    fit_lines,
+    headline_font,
+    hours_headline,
+    story,
+)
 from plexbot.wrapped_year import Moment, Pick, TopMovie, TopShow, WrappedYear
-from fakes import _png
 
 SHOW = Pick("s-1", "The Long Static", "/t/static", 32 * 3600)
 MOVIE = Pick("m-1", "Night Ferry", "/t/ferry", 6 * 3600)
@@ -20,14 +28,20 @@ def _year(**changes) -> WrappedYear:
         top_show=TopShow(SHOW, 41, 9, date(2026, 3, 14)),
         top_movie=TopMovie(MOVIE, 3, 23),
         genres=["sci-fi", "drama", "comedy"], genre_titles=12, genre_posters=["/t/static", "/t/ferry"],
-        hours=[3, 2, 1, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 22, 30, 38, 44, 50, 20], peak_hour=22,
+        hours=[3, 2, 1, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 22, 30, 38, 44, 50, 20],
+        peak_hour=22,
         habit=("Night owl", "38% of your plays started after 10 pm."),
         first=Moment("Harbour Lights", "/t/harbour", date(2026, 1, 1)),
         last=Moment("Night Ferry", "/t/ferry", date(2026, 10, 27)),
         busiest_month=3, busiest_month_seconds=41 * 3600,
         personality=("The Binger", "3 days with 6 or more episodes of one show."),
-        top5=[SHOW, MOVIE, Pick("s-2", "Harbour Lights", "/t/harbour", 3600), Pick("s-3", "Cold Open", None, 1800),
-              Pick("m-2", "Red Meridian", "/t/red", 900)],
+        top5=[
+            SHOW,
+            MOVIE,
+            Pick("s-2", "Harbour Lights", "/t/harbour", 3600),
+            Pick("s-3", "Cold Open", None, 1800),
+            Pick("m-2", "Red Meridian", "/t/red", 900),
+        ],
     )
     return replace(year, **changes)
 
@@ -50,7 +64,9 @@ def test_story_draws_every_slide():
 
 
 def test_story_skips_slides_with_nothing_to_say():
-    slides = story(_year(top_movie=None, genres=[], genre_posters=[]), name="Sam", avatar=None, posters=POSTERS)
+    slides = story(
+        _year(top_movie=None, genres=[], genre_posters=[]), name="Sam", avatar=None, posters=POSTERS
+    )
     assert len(slides) == 7
     assert slides[-1].filename == "wrapped-7.png"
     no_show = story(_year(top_show=None), name="Sam", avatar=None, posters=POSTERS)

@@ -1,17 +1,24 @@
-"""/plex wrapped: a private story of slides, paged with buttons, whose summary Share posts once in public."""
+"""/plex wrapped: a private story of slides, paged with buttons, shared once in public."""
 
 import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from fakes import (
+    MESSAGE_ID,
+    FakeTautulli,
+    Recorder,
+    build_wrapped_bot,
+    component_payload,
+    interaction,
+    patch_images,
+    settle,
+)
 
 from plexbot import utilities
 from plexbot.cogs.wrapped import Wrapped, WrappedView
 from plexbot.ui.images import Attachment
-from fakes import (
-    MESSAGE_ID, FakeTautulli, Recorder, build_wrapped_bot, component_payload, interaction, patch_images, settle,
-)
 
 USERS = [{"username": "sam", "friendly_name": "Sam", "user_id": 1},
          {"username": "alex", "friendly_name": "Alex", "user_id": 2}]
@@ -31,8 +38,14 @@ def _row(user, month, day, *, movie=None, show=None, episode=1, seconds=3600):
     if movie:
         row.update(media_type="movie", rating_key=f"m-{movie}", title=movie, thumb=f"/t/{movie}")
     else:
-        row.update(media_type="episode", rating_key=f"{show}-{episode}", title=f"Episode {episode}",
-                   grandparent_rating_key=f"s-{show}", grandparent_title=show, grandparent_thumb=f"/t/{show}")
+        row.update(
+            media_type="episode",
+            rating_key=f"{show}-{episode}",
+            title=f"Episode {episode}",
+            grandparent_rating_key=f"s-{show}",
+            grandparent_title=show,
+            grandparent_thumb=f"/t/{show}",
+        )
     return row
 
 
@@ -122,7 +135,7 @@ def test_share_posts_the_summary_once(monkeypatch):
 
 
 def test_unlinked_person_is_told_to_pick_a_user(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(lambda: []))
+    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(list))
     recorder = Recorder(monkeypatch)
     _run(_open(), _tautulli())
     assert "aren't linked" in _edited_text(recorder)
@@ -136,14 +149,16 @@ def test_unknown_user(monkeypatch):
 
 def test_someone_else_by_name(monkeypatch):
     recorder = Recorder(monkeypatch)
-    _run(_open(user="alex"), _tautulli([_row("alex", 4, 1 + i, show="Cold Open", episode=i) for i in range(5)]))
+    rows = [_row("alex", 4, 1 + i, show="Cold Open", episode=i) for i in range(5)]
+    _run(_open(user="alex"), _tautulli(rows))
     view = recorder.last("edit_original_message")["view"]
     assert "Alex" in view.share_text
 
 
 def test_not_enough_to_wrap(monkeypatch):
     recorder = Recorder(monkeypatch)
-    _run(_open(), _tautulli([_row("sam", 3, 2, movie="Night Ferry"), _row("sam", 3, 3, movie="Red Meridian")]))
+    rows = [_row("sam", 3, 2, movie="Night Ferry"), _row("sam", 3, 3, movie="Red Meridian")]
+    _run(_open(), _tautulli(rows))
     assert "Not enough to wrap yet" in _edited_text(recorder)
 
 
@@ -162,7 +177,7 @@ def test_tautulli_down(monkeypatch):
 
 
 def test_view_times_out_while_its_message_can_still_be_edited():
-    """The command's token lasts 15 minutes from the command, and the view starts after the year is drawn."""
+    """The command's token lasts 15 minutes; the view starts after the year is drawn."""
     async def build():
         return WrappedView([Attachment("wrapped-1.png", b"x")], "x")
 
@@ -170,16 +185,43 @@ def test_view_times_out_while_its_message_can_still_be_edited():
 
 
 def test_hidden_caller_is_told_so(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings",
-                        staticmethod(lambda: [{"discord_id": "42", "plex_username": "sam", "ignore": True}]))
+    monkeypatch.setattr(
+        utilities.UserMappings,
+        "load_user_mappings",
+        staticmethod(lambda: [{"discord_id": "42", "plex_username": "sam", "ignore": True}]),
+    )
     recorder = Recorder(monkeypatch)
     _run(_open(), _tautulli())
     assert "hidden from stats" in _edited_text(recorder)
 
 
+def test_year_plays_are_cached_between_users_and_failures_are_not(monkeypatch):
+    recorder = Recorder(monkeypatch)
+    rows = [
+        *(_row("sam", 3, 2 + i, show="Cold Open", episode=i) for i in range(6)),
+        *(_row("alex", 4, 1 + i, show="Cold Open", episode=i) for i in range(6)),
+    ]
+    tautulli = _tautulli(rows)
+
+    async def run(bot, cog):
+        tautulli.history_reachable = False
+        await Wrapped.wrapped.callback(cog, interaction(bot), user="sam", year=2026)
+        assert "Couldn't reach **Tautulli**" in _edited_text(recorder)
+        # Outages aren't cached: once Tautulli answers, the next call fetches and caches the year.
+        tautulli.history_reachable = True
+        tautulli.history_calls.clear()
+        await Wrapped.wrapped.callback(cog, interaction(bot), user="sam", year=2026)
+        await Wrapped.wrapped.callback(cog, interaction(bot), user="alex", year=2026)
+
+    _run(run, tautulli)
+    assert len(tautulli.history_calls) == 1
+    assert isinstance(recorder.last("edit_original_message")["view"], WrappedView)
+
+
 @pytest.mark.parametrize("failure", ["error", "hang"])
 def test_avatar_failures_fall_back_to_the_initial(monkeypatch, failure):
     import aiohttp
+
     from plexbot.cogs import wrapped
 
     async def read():

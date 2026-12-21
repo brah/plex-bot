@@ -10,7 +10,14 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from plexbot.ui.format import hour_label, plural
 from plexbot.ui.images import poster_key
-from plexbot.utilities import FINISHED_MOVIE_SECONDS, favourite_genres, play_seconds, plex_username
+from plexbot.utilities import (
+    FINISHED_MOVIE_SECONDS,
+    favourite_genres,
+    history_work_key,
+    history_work_title,
+    play_seconds,
+    plex_username,
+)
 
 MIN_PLAYS, MIN_SECONDS = 5, 3600  # less than this is "not enough to wrap"
 _NIGHT = (22, 23, 0, 1, 2, 3, 4)
@@ -83,19 +90,6 @@ class WrappedYear:
     top5: List[Pick]
 
 
-def _key(row: dict) -> str:
-    """The movie, or the episode's show."""
-    if row["media_type"] == "episode":
-        return str(row.get("grandparent_rating_key") or row.get("grandparent_title") or "")
-    return str(row.get("rating_key") or row.get("title") or "")
-
-
-def _title(row: dict) -> str:
-    if row["media_type"] == "episode":
-        return row.get("grandparent_title") or row.get("title") or "Unknown"
-    return row.get("title") or "Unknown"
-
-
 def _pct(share: float) -> int:
     return round(100 * share)
 
@@ -115,13 +109,17 @@ def _habit(night: float, morning: float, weekend: float, peak: int) -> Tuple[str
     return "Prime time", f"Most of your plays started around {hour_label(peak)}."
 
 
-def wrap_year(plays: Sequence[Tuple[datetime, dict]], username: str,
-              item_for: Callable[[str], Optional[dict]], year: int) -> Optional[WrappedYear]:
+def wrap_year(
+    plays: Sequence[Tuple[datetime, dict]],
+    username: str,
+    item_for: Callable[[str], Optional[dict]],
+    year: int,
+) -> Optional[WrappedYear]:
     """`username`'s year from everyone's plays in it; None when there's not enough to wrap.
 
     item_for(rating_key) returns the media cache item or None.
     """
-    totals = Counter()
+    totals: Counter = Counter()
     mine = []
     for started, row in plays:
         if row.get("media_type") not in ("movie", "episode"):
@@ -136,17 +134,17 @@ def wrap_year(plays: Sequence[Tuple[datetime, dict]], username: str,
     mine.sort(key=lambda play: play[0])
 
     picks, kinds = {}, {}
-    pick_seconds = Counter()
+    pick_seconds: Counter = Counter()
     episodes = defaultdict(set)
-    show_days = Counter()  # (show, date) -> episodes started that day
-    finished = Counter()  # movie -> plays watched to the end
+    show_days: Counter = Counter()  # (show, date) -> episodes started that day
+    finished: Counter = Counter()  # movie -> plays watched to the end
     hours = [0] * 24
-    months = Counter()
+    months: Counter = Counter()
     weekend = 0
     for started, row in mine:
-        key, length = _key(row), play_seconds(row)
+        key, length = history_work_key(row), play_seconds(row)
         pick_seconds[key] += length
-        picks[key] = (_title(row), poster_key(row))  # the latest play's poster wins
+        picks[key] = (history_work_title(row), poster_key(row))  # the latest play's poster wins
         kinds[key] = row["media_type"]
         if row["media_type"] == "episode":
             episodes[key].add(str(row.get("rating_key")))
@@ -157,7 +155,9 @@ def wrap_year(plays: Sequence[Tuple[datetime, dict]], username: str,
         months[started.month] += length
         weekend += length if started.weekday() >= 5 else 0
 
-    every = {key: Pick(key, title, poster, pick_seconds[key]) for key, (title, poster) in picks.items()}
+    every = {
+        key: Pick(key, title, poster, pick_seconds[key]) for key, (title, poster) in picks.items()
+    }
     ranked = sorted(every.values(), key=lambda pick: (-pick.seconds, pick.title))
     shows = [pick for pick in ranked if kinds[pick.key] == "episode"]
     movies = [pick for pick in ranked if kinds[pick.key] == "movie"]
@@ -174,8 +174,12 @@ def wrap_year(plays: Sequence[Tuple[datetime, dict]], username: str,
         top_movie = TopMovie(movie, finished[movie.key], len(movies))
 
     genres = favourite_genres([row for _started, row in mine], item_for)
-    in_genre = [pick for pick in ranked
-                if genres and genres[0] in {g.lower() for g in (item_for(pick.key) or {}).get("genres") or []}]
+    in_genre = [
+        pick
+        for pick in ranked
+        if genres
+        and genres[0] in {g.lower() for g in (item_for(pick.key) or {}).get("genres") or []}
+    ]
 
     peak = _most(dict(enumerate(hours)))
     night = sum(hours[h] for h in _NIGHT) / len(mine)
@@ -185,7 +189,10 @@ def wrap_year(plays: Sequence[Tuple[datetime, dict]], username: str,
     rewatched = sum(1 for count in finished.values() if count >= 2)
     movie_seconds = sum(pick.seconds for pick in movies)
     if len(binge_days) >= 3:
-        personality = ("The Binger", f"{len(binge_days)} days with {_BINGE} or more episodes of one show.")
+        personality = (
+            "The Binger",
+            f"{len(binge_days)} days with {_BINGE} or more episodes of one show.",
+        )
     elif top_show and top_show.show.seconds >= 0.4 * seconds:
         share = _pct(top_show.show.seconds / seconds)
         personality = ("The Loyalist", f"{top_show.show.title} was {share}% of your year.")
@@ -202,16 +209,26 @@ def wrap_year(plays: Sequence[Tuple[datetime, dict]], username: str,
 
     def moment(play) -> Moment:
         started, row = play
-        return Moment(_title(row), poster_key(row), started.date())
+        return Moment(history_work_title(row), poster_key(row), started.date())
 
     return WrappedYear(
-        year=year, seconds=seconds, plays=len(mine),
-        rank=1 + sum(1 for total in totals.values() if total > seconds), viewers=len(totals),
-        top_show=top_show, top_movie=top_movie,
-        genres=genres, genre_titles=len(in_genre),
+        year=year,
+        seconds=seconds,
+        plays=len(mine),
+        rank=1 + sum(1 for total in totals.values() if total > seconds),
+        viewers=len(totals),
+        top_show=top_show,
+        top_movie=top_movie,
+        genres=genres,
+        genre_titles=len(in_genre),
         genre_posters=[pick.poster for pick in in_genre if pick.poster][:3],
-        hours=hours, peak_hour=peak, habit=_habit(night, morning, weekend / seconds, peak),
-        first=moment(mine[0]), last=moment(mine[-1]),
-        busiest_month=busiest, busiest_month_seconds=months[busiest],
-        personality=personality, top5=ranked[:5],
+        hours=hours,
+        peak_hour=peak,
+        habit=_habit(night, morning, weekend / seconds, peak),
+        first=moment(mine[0]),
+        last=moment(mine[-1]),
+        busiest_month=busiest,
+        busiest_month_seconds=months[busiest],
+        personality=personality,
+        top5=ranked[:5],
     )
