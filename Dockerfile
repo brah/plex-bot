@@ -25,13 +25,15 @@ RUN groupadd --gid 1000 app \
 
 # App code, root-owned so the bot can't modify it. Local state (config.json, map.json,
 # cache/, .env) is excluded via .dockerignore and never baked in.
-COPY . .
+COPY --chmod=a+rX . .
 
 # The release workflow passes the version from its tag; a local build reports "dev".
 ARG VERSION=dev
 ENV BOT_VERSION=$VERSION
 
 USER app
+# Build matplotlib's font cache into the image so the first chart doesn't pause for it.
+RUN python -c "import matplotlib.font_manager"
 # The bot reads config.json and writes its state relative to the working directory.
 WORKDIR /data
 

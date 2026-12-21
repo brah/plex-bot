@@ -3,11 +3,25 @@ line-length = 108
 target-version = "py312"
 
 [tool.ruff.lint]
-# Conservative, high-signal ruleset:
-#   F   -> pyflakes (unused imports, undefined names, f-string mistakes)
-#   E9  -> syntax / IndentationError / IO errors
-# Broaden this (e.g. add "B", "I", "UP") once the codebase is clean for them.
-select = ["E9", "F"]
+select = [
+    "B",
+    "C4",
+    "E501",
+    "E9",
+    "F",
+    "I",
+    "PERF",
+    "PIE",
+    "PLE",
+    "PLW0108",
+    "PLW2901",
+    "RUF",
+    "SIM",
+]
+allowed-confusables = ["×"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["nextcord.SlashOption"]
 
 [tool.pytest.ini_options]
 # Put the repo root on sys.path so tests can import the plexbot package.
