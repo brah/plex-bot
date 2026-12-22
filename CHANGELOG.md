@@ -5,6 +5,8 @@ What changed in each release, newest first. Releases are also on
 
 ## Unreleased
 
+## 1.7.1 - 2026-12-22
+
 ### Bug fixes
 
 - `/plex wrapped` no longer leaves a poster blank when the title is still in Plex.
