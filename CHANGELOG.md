@@ -5,6 +5,10 @@ What changed in each release, newest first. Releases are also on
 
 ## Unreleased
 
+### Changes
+
+- `/plex wrapped` posts your own year in the channel; someone else's is still shown only to you, with **Share**.
+
 ## 1.7.0 - 2026-12-22
 
 ### New features

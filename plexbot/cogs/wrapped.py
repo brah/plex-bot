@@ -1,4 +1,4 @@
-"""/plex wrapped: someone's year on Plex as a private story of slides, with a summary card to share."""
+"""/plex wrapped: a year on Plex as a story of slides; your own is public, someone else's private."""
 
 import asyncio
 import logging
@@ -39,7 +39,7 @@ from plexbot.wrapped_year import WrappedYear, default_year, wrap_year, year_wind
 
 logger = logging.getLogger("plexbot.wrapped")
 
-# A private message is only edited through an interaction token (15 minutes from the command/click),
+# The message is only edited through an interaction token (15 minutes from the command/click),
 # and the timer starts once the slides are drawn: time out well before, so the buttons clear.
 _TIMEOUT = 600
 _CURRENT_YEAR_TTL = 300  # 5 minutes: avoids re-paging history when several members run Wrapped
@@ -48,7 +48,7 @@ _YearKey = Tuple[int, str, FrozenSet[str]]  # year, timezone, the ignored users 
 
 
 class WrappedView(LoggedView):
-    """◀ and ▶ page through the slides; Share posts the last one, the summary, in the channel once."""
+    """◀ and ▶ page through the slides; Share, on a private story, posts the summary in the channel once."""
 
     def __init__(self, slides: List[Attachment], share_text: str, timeout: float = _TIMEOUT):
         super().__init__(timeout=timeout)
@@ -160,11 +160,26 @@ class Wrapped(commands.Cog):
         )
         gift = mascot("mascot-gift")
         set_thumbnail(loading, gift)
-        sent = await Reply([loading], [gift] if gift else []).send(interaction, ephemeral=True)
+        own = self._is_own_year(interaction, user)
+        sent = await Reply([loading], [gift] if gift else []).send(interaction, ephemeral=not own)
         reply = await self._story(interaction, user, year)
         if reply.view:
             reply.view.message = sent
+            if own:
+                reply.view.remove_item(reply.view.share)  # already in the channel
+        elif own:
+            await reply.send(interaction, ephemeral=True, replace_placeholder=True)
+            return
         await reply.edit(interaction)
+
+    @staticmethod
+    def _is_own_year(interaction: nextcord.Interaction, wanted: Optional[str]) -> bool:
+        """Whether this wraps the caller's own year. Reads only map.json, as Discord needs the first
+        response, which fixes who can see the message, within three seconds."""
+        mapping = UserMappings.get_mapping_by_discord_id(str(interaction.user.id))
+        if not mapping or mapping.get("ignore"):
+            return False
+        return not wanted or wanted.strip().lower() == mapping["plex_username"].lower()
 
     @wrapped.on_autocomplete("user")
     async def _wrapped_user_autocomplete(self, interaction: nextcord.Interaction, user: str):

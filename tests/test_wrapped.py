@@ -1,4 +1,4 @@
-"""/plex wrapped: a private story of slides, paged with buttons, shared once in public."""
+"""/plex wrapped: a story of slides paged with buttons; your own is public, someone else's private."""
 
 import asyncio
 from datetime import datetime, timezone
@@ -76,14 +76,24 @@ def _open(user=None, year=2026):
 
 
 def _edited_text(recorder):
+    assert recorder.calls[0][1]["ephemeral"] is True
     return recorder.last("edit_original_message")["embeds"][0].description
 
 
-def test_wrapped_shows_a_private_story(monkeypatch):
+def _private_text(recorder):
+    """What replaced the public "Wrapping your year…" when there was no story."""
+    assert recorder.kinds()[-2:] == ["delete_original_message", "followup"]
+    sent = recorder.last("followup")
+    assert sent["ephemeral"] is True
+    return sent["embeds"][0].description
+
+
+@pytest.mark.parametrize("user", [None, "Sam"])
+def test_your_own_year_is_public(monkeypatch, user):
     recorder = Recorder(monkeypatch)
-    _run(_open(), _tautulli())
+    _run(_open(user=user), _tautulli())
     kind, first = recorder.calls[0]
-    assert kind == "send_message" and first["ephemeral"] is True
+    assert kind == "send_message" and first["ephemeral"] is False
     assert first["embeds"][0].title == "Wrapping your year…"
     edit = recorder.last("edit_original_message")
     assert edit["embeds"] == []
@@ -92,11 +102,12 @@ def test_wrapped_shows_a_private_story(monkeypatch):
     assert isinstance(view, WrappedView)
     assert view.page.label == f"1 / {len(view.slides)}"
     assert view.back.disabled and not view.next.disabled
+    assert view.share not in view.children
 
 
-def _click(recorder, *names):
+def _click(recorder, *names, user=None):
     async def run(bot, cog):
-        await _open()(bot, cog)
+        await _open(user=user)(bot, cog)
         view = recorder.last("edit_original_message")["view"]
         bot._connection.store_view(view, MESSAGE_ID)
         for name in names:
@@ -122,7 +133,8 @@ def test_paging_moves_between_slides(monkeypatch):
 
 def test_share_posts_the_summary_once(monkeypatch):
     recorder = Recorder(monkeypatch)
-    view = _run(_click(recorder, "share", "share"), _tautulli())
+    rows = [_row("alex", 4, 1 + i, show="Cold Open", episode=i) for i in range(5)]
+    view = _run(_click(recorder, "share", "share", user="alex"), _tautulli(rows))
     posts = [kwargs for kind, kwargs in recorder.calls if kind == "followup"]
     assert len(posts) == 1
     post = posts[0]
@@ -146,11 +158,13 @@ def test_unknown_user(monkeypatch):
     assert "No Plex user called" in _edited_text(recorder)
 
 
-def test_someone_else_by_name(monkeypatch):
+def test_someone_elses_year_is_private(monkeypatch):
     recorder = Recorder(monkeypatch)
     rows = [_row("alex", 4, 1 + i, show="Cold Open", episode=i) for i in range(5)]
     _run(_open(user="alex"), _tautulli(rows))
     view = recorder.last("edit_original_message")["view"]
+    assert recorder.calls[0][1]["ephemeral"] is True
+    assert view.share in view.children
     assert "Alex" in view.share_text
 
 
@@ -158,13 +172,13 @@ def test_not_enough_to_wrap(monkeypatch):
     recorder = Recorder(monkeypatch)
     rows = [_row("sam", 3, 2, movie="Night Ferry"), _row("sam", 3, 3, movie="Red Meridian")]
     _run(_open(), _tautulli(rows))
-    assert "Not enough to wrap yet" in _edited_text(recorder)
+    assert "Not enough to wrap yet" in _private_text(recorder)
 
 
 def test_future_year_is_refused(monkeypatch):
     recorder = Recorder(monkeypatch)
     _run(_open(year=datetime.now(timezone.utc).year + 1), _tautulli())
-    assert "hasn't happened yet" in _edited_text(recorder)
+    assert "hasn't happened yet" in _private_text(recorder)
 
 
 def test_tautulli_down(monkeypatch):
@@ -172,7 +186,7 @@ def test_tautulli_down(monkeypatch):
     tautulli = _tautulli()
     tautulli.history_reachable = False
     _run(_open(), tautulli)
-    assert "Couldn't reach **Tautulli**" in _edited_text(recorder)
+    assert "Couldn't reach **Tautulli**" in _private_text(recorder)
 
 
 def test_view_times_out_while_its_message_can_still_be_edited():
@@ -201,7 +215,8 @@ def test_year_plays_are_cached_between_users_and_failures_are_not(monkeypatch):
     async def run(bot, cog):
         tautulli.history_reachable = False
         await Wrapped.wrapped.callback(cog, interaction(bot), user="sam", year=2026)
-        assert "Couldn't reach **Tautulli**" in _edited_text(recorder)
+        assert "Couldn't reach **Tautulli**" in _private_text(recorder)
+        recorder.calls.clear()
         # Outages aren't cached: once Tautulli answers, the next call fetches and caches the year.
         tautulli.history_reachable = True
         tautulli.history_calls.clear()
