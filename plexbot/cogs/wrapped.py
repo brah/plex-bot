@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime, tzinfo
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, FrozenSet, List, Optional, Tuple, Union
 
 import aiohttp
 import nextcord
@@ -44,6 +44,7 @@ logger = logging.getLogger("plexbot.wrapped")
 _TIMEOUT = 600
 _CURRENT_YEAR_TTL = 300  # 5 minutes: avoids re-paging history when several members run Wrapped
 _PAST_YEAR_TTL = 3600  # 1 hour: completed calendar years rarely change
+_YearKey = Tuple[int, str, FrozenSet[str]]  # year, timezone, the ignored users its plays leave out
 
 
 class WrappedView(LoggedView):
@@ -106,8 +107,9 @@ class Wrapped(commands.Cog):
         self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
         self.media_cache: MediaCache = bot.shared_resources.get("media_cache")
         self.users = PlexUsers(bot, self.tautulli)
-        self._year_cache: Dict[Tuple[int, str], Tuple[float, List[Play]]] = {}
-        self._year_inflight: Dict[Tuple[int, str], asyncio.Task] = {}
+        # One year at a time: a busy server's year of plays can take over 100 MB.
+        self._year_cache: Dict[_YearKey, Tuple[float, List[Play]]] = {}
+        self._year_inflight: Dict[_YearKey, asyncio.Task] = {}
 
     def cog_unload(self) -> None:
         for task in self._year_inflight.values():
@@ -117,7 +119,7 @@ class Wrapped(commands.Cog):
         self, year: int, zone: tzinfo, current_year: int
     ) -> Optional[List[Play]]:
         """Everyone's plays in `year`, cached briefly and coalesced across concurrent callers."""
-        key = (year, str(zone))
+        key = (year, str(zone), frozenset(ignored_usernames()))
         ttl = _CURRENT_YEAR_TTL if year >= current_year else _PAST_YEAR_TTL
         cached = self._year_cache.get(key)
         if cached is not None and time.monotonic() - cached[0] < ttl:
@@ -133,7 +135,7 @@ class Wrapped(commands.Cog):
             if self._year_inflight.get(key) is task:
                 del self._year_inflight[key]
         if plays is not None:
-            self._year_cache[key] = (time.monotonic(), plays)
+            self._year_cache = {key: (time.monotonic(), plays)}
         return plays
 
     @plex.subcommand(description="Someone's year on Plex as a story, with a card to share")

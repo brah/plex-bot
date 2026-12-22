@@ -88,6 +88,13 @@ class TestStorage:
         assert UserMappings.get_mapping_by_plex_username("bob")["discord_id"] == "22"
         assert UserMappings.get_mapping_by_discord_id(22)["plex_username"] == "bob"
 
+    def test_first_entry_wins_when_two_plex_users_share_a_member(self, map_file):
+        map_file.write_text(json.dumps([
+            {"discord_id": "11", "plex_username": "alice"},
+            {"discord_id": "11", "plex_username": "bob"},
+        ]), encoding="utf-8")
+        assert UserMappings.get_mapping_by_discord_id(11)["plex_username"] == "alice"
+
 
 class TestOperations:
     def test_link_replaces_either_sides_old_link(self, map_file):

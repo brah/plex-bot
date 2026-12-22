@@ -51,8 +51,7 @@ def test_overview_leaves_ignored_viewers_out_of_the_bandwidth(monkeypatch):
     from plexbot import utilities
 
     patch_images(monkeypatch)
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings",
-                        staticmethod(lambda: [{"plex_username": "bob", "discord_id": "", "ignore": True}]))
+    utilities.UserMappings._set_mappings([{"plex_username": "bob", "discord_id": "", "ignore": True}])
 
     async def run():
         _bot, cog = build_bot(FakeTautulli([MOVIE_PLAYING, EPISODE_PAUSED]))

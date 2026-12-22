@@ -37,6 +37,8 @@ def upcoming_rows(
     shows: list, entries: dict, today: date, days: int = UPCOMING_DAYS
 ) -> list:
     """(air date, cached show, TMDB episode) for episodes airing in the next `days` days."""
+    # shortcut: next_episode_to_air is one episode per show, so a multi-episode drop lists the first;
+    # Sonarr's calendar lists them all.
     rows, seen = [], set()
     for show in shows:
         if show.get("tmdb_id") in seen:  # the same show in two libraries (HD and 4K)

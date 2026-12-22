@@ -418,8 +418,6 @@ def _awards(plays, per_user: dict, name: Callable[[dict], str]) -> list:
     day_seconds: Counter = Counter()  # (user, server date) -> watch time
     items: dict = {}
     for started, row in plays:
-        if row.get("media_type") not in _VIDEO_KINDS:
-            continue
         user = plex_username(row)
         if (
             row["media_type"] == "movie"
@@ -910,8 +908,7 @@ class PlexStats(commands.Cog):
                 interaction, ephemeral=True, replace_placeholder=True
             )
             return
-        video_plays = [p for p in plays if p[1].get("media_type") in _VIDEO_KINDS]
-        if not video_plays:
+        if not any(row.get("media_type") in _VIDEO_KINDS for _started, row in plays):
             await empty_state(
                 f"Nobody's watched anything in the last {plural(days, 'day')}."
             ).send(interaction)
@@ -921,7 +918,7 @@ class PlexStats(commands.Cog):
         if Tautulli.check_response(recent_r):
             added = (Tautulli.get_response_data(recent_r, {}) or {}).get("recently_added") or []
             recent = [item for item in added if to_int(item.get("added_at")) >= cutoff]
-        summary = hot_summary(video_plays, recent, days=days, name=self._mention)
+        summary = hot_summary(plays, recent, days=days, name=self._mention)
         strip = await _poster_strip(self.tautulli, summary["posters"])
         await Reply([hot_card(summary, days=days, strip=strip)], [strip] if strip else []).send(
             interaction

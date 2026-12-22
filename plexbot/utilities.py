@@ -9,40 +9,12 @@ import shutil
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional
 
 from nextcord.utils import escape_markdown
 
 from plexbot.config import config
-from plexbot.ui.format import format_duration, to_int
-
-__all__ = [
-    "FINISHED_MOVIE_SECONDS",
-    "ITEM_KEYS",
-    "LinkResult",
-    "MappingsUnavailable",
-    "RedactSecrets",
-    "UserMappings",
-    "config_secrets",
-    "favourite_genres",
-    "format_duration",
-    "history_work_key",
-    "history_work_title",
-    "ignored_usernames",
-    "library_totals",
-    "mapped_discord_user",
-    "normalise_mappings",
-    "play_seconds",
-    "plex_username",
-    "redact",
-    "save_top_role_ids",
-    "top_role_ids",
-    "viewer_avatar",
-    "viewer_mention",
-    "viewer_name",
-    "watched_keys",
-    "write_safely",
-]
+from plexbot.ui.format import to_int
 
 logger = logging.getLogger("plexbot.utilities")
 
@@ -106,9 +78,6 @@ def write_safely(path: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-_write_safely = write_safely
-
-
 class MappingsUnavailable(Exception):
     """map.json exists but couldn't be read, so saving over it would lose every mapping."""
 
@@ -152,9 +121,8 @@ class UserMappings:
     """
 
     _mappings: Optional[List[Dict[str, Any]]] = None
-    _by_plex: Optional[Dict[str, Dict[str, Any]]] = None
-    _by_discord: Optional[Dict[str, Dict[str, Any]]] = None
-    _ignored: Optional[FrozenSet[str]] = None
+    _by_plex: ClassVar[Dict[str, Dict[str, Any]]] = {}
+    _by_discord: ClassVar[Dict[str, Dict[str, Any]]] = {}
     _mapping_file = "map.json"
     _unreadable = False  # the file exists but couldn't be read; saving is refused
     _unreadable_version = None  # the file's modified time when it couldn't be read
@@ -174,8 +142,8 @@ class UserMappings:
     def _set_mappings(cls, entries: List[Dict[str, Any]]) -> None:
         cls._mappings = entries
         cls._by_plex = {m["plex_username"]: m for m in entries}
-        cls._by_discord = {str(m["discord_id"]): m for m in entries if m.get("discord_id")}
-        cls._ignored = frozenset(m["plex_username"] for m in entries if m.get("ignore", False))
+        # Reversed, so the first of two entries for one member wins.
+        cls._by_discord = {str(m["discord_id"]): m for m in reversed(entries) if m.get("discord_id")}
 
     @classmethod
     def load_user_mappings(cls) -> List[Dict[str, Any]]:
@@ -217,19 +185,14 @@ class UserMappings:
     @classmethod
     def get_mapping_by_discord_id(cls, discord_id: str) -> Optional[Dict[str, Any]]:
         """Get the mapping for a given Discord ID."""
-        mappings = cls.load_user_mappings()
-        key = str(discord_id)
-        if mappings is cls._mappings and cls._by_discord is not None:
-            return cls._by_discord.get(key)
-        return next((m for m in mappings if str(m.get("discord_id")) == key), None)
+        cls.load_user_mappings()
+        return cls._by_discord.get(str(discord_id))
 
     @classmethod
     def get_mapping_by_plex_username(cls, plex_username: str) -> Optional[Dict[str, Any]]:
         """Get the mapping for a given Plex username."""
-        mappings = cls.load_user_mappings()
-        if mappings is cls._mappings and cls._by_plex is not None:
-            return cls._by_plex.get(plex_username)
-        return next((m for m in mappings if m.get("plex_username") == plex_username), None)
+        cls.load_user_mappings()
+        return cls._by_plex.get(plex_username)
 
     @classmethod
     def _copy(cls) -> List[Dict[str, Any]]:
@@ -285,43 +248,26 @@ class UserMappings:
 
 _TOP_ROLE_KEYS = ("top_role_id", "second_role_id", "third_role_id")
 _TOP_ROLES_FILE = "top_roles.json"
-_top_roles_cache: Optional[Tuple[Tuple[str, int, int], List[int]]] = None
 
 
 def top_role_ids() -> List[int]:
     """First, second and third place's role IDs (0 for none): from top_roles.json, else config."""
-    global _top_roles_cache
-    path = Path(_TOP_ROLES_FILE)
     try:
-        st = path.stat()
-        stamp = (str(path), st.st_mtime_ns, st.st_size)
-        if _top_roles_cache is not None and _top_roles_cache[0] == stamp:
-            return list(_top_roles_cache[1])
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved = json.loads(Path(_TOP_ROLES_FILE).read_text(encoding="utf-8"))
         if not isinstance(saved, dict):
             raise ValueError("expected a JSON object")
-        ids = [to_int(saved.get(key)) for key in _TOP_ROLE_KEYS]
-        _top_roles_cache = (stamp, ids)
-        return list(ids)
+        return [to_int(saved.get(key)) for key in _TOP_ROLE_KEYS]
     except FileNotFoundError:
-        _top_roles_cache = None
+        pass
     except (OSError, ValueError) as err:
-        _top_roles_cache = None
         logger.error(f"Couldn't read {_TOP_ROLES_FILE}; using the role IDs in config: {err}")
     return [to_int(config.get("discord", key)) for key in _TOP_ROLE_KEYS]
 
 
 def save_top_role_ids(role_ids: List[int]) -> None:
     """Raises OSError."""
-    global _top_roles_cache
-    path = Path(_TOP_ROLES_FILE)
     payload = dict(zip(_TOP_ROLE_KEYS, role_ids, strict=True))
-    write_safely(path, json.dumps(payload, indent=4))
-    try:
-        st = path.stat()
-        _top_roles_cache = ((str(path), st.st_mtime_ns, st.st_size), [to_int(r) for r in role_ids])
-    except OSError:
-        _top_roles_cache = None
+    write_safely(Path(_TOP_ROLES_FILE), json.dumps(payload, indent=4))
 
 
 # --- Plex viewers as the Discord server knows them ---------------------------
@@ -383,10 +329,7 @@ def favourite_genres(history: list, item_for) -> List[str]:
 
 def ignored_usernames() -> set:
     """Plex users an admin marked as ignored (plex ignore): left out of stats and lists."""
-    mappings = UserMappings.load_user_mappings()
-    if mappings is UserMappings._mappings and UserMappings._ignored is not None:
-        return set(UserMappings._ignored)
-    return {m["plex_username"] for m in mappings if m.get("ignore", False)}
+    return {m["plex_username"] for m in UserMappings.load_user_mappings() if m.get("ignore", False)}
 
 
 def mapped_discord_user(bot, username: Optional[str]):

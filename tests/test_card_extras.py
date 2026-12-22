@@ -87,7 +87,7 @@ def _tomorrow() -> str:
 
 @pytest.fixture(autouse=True)
 def no_mappings(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(list))
+    utilities.UserMappings._set_mappings([])
     patch_images(monkeypatch)
 
 

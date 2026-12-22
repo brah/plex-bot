@@ -23,53 +23,11 @@ _RETRY_UNREADABLE = 24 * 3600  # seconds before a title Tautulli couldn't descri
 _RETRY_FAILED = 300  # seconds after a failed update before reads start another (Refresh now still can)
 
 
-class _VersionedItems(dict):
-    """A dict that bumps `version` whenever mutated in place, so derived indexes never go stale."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.version = 0
-
-    def __setitem__(self, key, value):
-        super().__setitem__(key, value)
-        self.version += 1
-
-    def __delitem__(self, key):
-        super().__delitem__(key)
-        self.version += 1
-
-    def clear(self):
-        super().clear()
-        self.version += 1
-
-    def pop(self, *args):
-        value = super().pop(*args)
-        self.version += 1
-        return value
-
-    def popitem(self):
-        pair = super().popitem()
-        self.version += 1
-        return pair
-
-    def setdefault(self, key, default=None):
-        existed = key in self
-        value = super().setdefault(key, default)
-        if not existed:
-            self.version += 1
-        return value
-
-    def update(self, *args, **kwargs):
-        super().update(*args, **kwargs)
-        self.version += 1
-
-
 @dataclass
 class _CacheIndex:
-    version: int
     # Pre-sorted by title_lower: [(title_lower, media_type_lower, item), ...]
     sorted_items: List[Tuple[str, str, Dict]]
-    # (media_type, tmdb_id) -> item (first entry wins if duplicated across libraries)
+    # (media_type, tmdb_id) -> item (the last one wins if duplicated across libraries)
     by_tmdb: Dict[Tuple[str, int], Dict]
     # Memoized genre frequency lists per frozenset of media types
     genres_by_types: Dict[FrozenSet[str], List[str]]
@@ -87,7 +45,7 @@ class MediaCache:
         self.tautulli = tautulli_client
         self.update_interval = update_interval
         self.cache_file_path = Path(cache_file_path)
-        self._media_items = _VersionedItems()
+        self._media_items: Dict[str, Dict] = {}
         self._index_cache: Optional[_CacheIndex] = None
         self.last_updated: Optional[datetime] = None
         self.cache_lock = asyncio.Lock()
@@ -105,15 +63,11 @@ class MediaCache:
 
     @media_items.setter
     def media_items(self, items: Dict[str, Dict]) -> None:
-        next_version = self._media_items.version + 1
-        wrapped = _VersionedItems(items)
-        wrapped.version = next_version
-        self._media_items = wrapped
+        self._media_items = items
         self._index_cache = None
 
     def _index(self) -> _CacheIndex:
-        version = self._media_items.version
-        if self._index_cache is not None and self._index_cache.version == version:
+        if self._index_cache is not None:
             return self._index_cache
         entries = [
             (
@@ -130,7 +84,7 @@ class MediaCache:
             tmdb_id = item.get("tmdb_id")
             if media_type and tmdb_id is not None:
                 by_tmdb[(media_type, tmdb_id)] = item
-        self._index_cache = _CacheIndex(version, entries, by_tmdb, {})
+        self._index_cache = _CacheIndex(entries, by_tmdb, {})
         return self._index_cache
 
     async def initialize(self) -> None:

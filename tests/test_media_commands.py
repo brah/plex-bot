@@ -58,11 +58,7 @@ CACHE = [
 
 @pytest.fixture(autouse=True)
 def no_mappings(monkeypatch):
-    monkeypatch.setattr(
-        utilities.UserMappings,
-        "load_user_mappings",
-        staticmethod(lambda: [{"plex_username": "mallory", "ignore": True}]),
-    )
+    utilities.UserMappings._set_mappings([{"plex_username": "mallory", "ignore": True}])
     patch_images(monkeypatch)
 
 
@@ -331,22 +327,17 @@ class TestDownloading:
         def auth_log_out():
             self.logouts.append(username)
 
-        def close_session():
-            self.closed_sessions += 1
-
         self.logins = []
         self.logouts = []
-        self.closed_sessions = 0
         return SimpleNamespace(
             username=username,
             auth_log_in=auth_log_in,
             auth_log_out=auth_log_out,
-            _session=SimpleNamespace(close=close_session),
             torrents=SimpleNamespace(info=SimpleNamespace(downloading=downloading)),
         )
 
-    def test_no_login_needed_still_closes_session(self, monkeypatch):
-        """qBittorrent can let clients in without a login; session still closes afterwards."""
+    def test_no_login_needed(self, monkeypatch):
+        """qBittorrent can let clients in without a login."""
         recorder = Recorder(monkeypatch)
         monkeypatch.setattr(
             MediaCommands, "_qbit_client", staticmethod(lambda: self._client([], username=""))
@@ -355,7 +346,6 @@ class TestDownloading:
         assert "Nothing's downloading" in recorder.last("followup")["embeds"][0].description
         assert self.logins == []
         assert self.logouts == []
-        assert self.closed_sessions == 1
 
     def test_without_a_login_distinguishes_outage_from_auth_prompt(self, monkeypatch):
         recorder = Recorder(monkeypatch)
@@ -371,7 +361,6 @@ class TestDownloading:
             )
             _run(lambda bot, cog: MediaCommands.downloading.callback(cog, interaction(bot)))
             assert text in recorder.last("followup")["embeds"][0].description
-            assert self.closed_sessions == 1
 
     def test_only_the_address_is_required(self, monkeypatch):
         settings = {"ip": "192.168.1.10", "port": "8080", "username": "", "password": ""}
@@ -395,9 +384,8 @@ class TestDownloading:
             )
             _run(lambda bot, cog: MediaCommands.downloading.callback(cog, interaction(bot)))
             assert text in recorder.last("followup")["embeds"][0].description
-            assert self.closed_sessions == 1
 
-    def test_downloads_with_refresh_click_and_session_cleanup(self, monkeypatch):
+    def test_downloads_with_refresh_click_and_logout(self, monkeypatch):
         recorder = Recorder(monkeypatch)
         torrent = SimpleNamespace(
             name="Film",
@@ -416,7 +404,7 @@ class TestDownloading:
         async def run(bot, cog):
             await MediaCommands.downloading.callback(cog, interaction(bot))
             view = recorder.last("followup")["view"]
-            assert self.logouts == ["bot"] and self.closed_sessions == 1
+            assert self.logouts == ["bot"]
             # Clicking Refresh updates the public card in place, or sends a private error if down.
             monkeypatch.setattr(
                 MediaCommands, "_qbit_client", staticmethod(lambda: self._client([]))

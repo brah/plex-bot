@@ -212,21 +212,15 @@ def downloads_card(active, stalled, *, now: float) -> Reply:
 
 
 def _fetch_downloading_torrents(client):
-    """Fetch active/stalled torrents synchronously and always close the HTTP session."""
-    logged_in = False
+    """Active and stalled torrents, logging in and out when there's a username."""
+    if not client.username:
+        return client.torrents.info.downloading()
+    client.auth_log_in()
     try:
-        if client.username:
-            client.auth_log_in()
-            logged_in = True
         return client.torrents.info.downloading()
     finally:
-        if logged_in and callable(getattr(client, "auth_log_out", None)):
-            with contextlib.suppress(Exception):
-                client.auth_log_out()
-        session = getattr(client, "_session", None)
-        if session is not None and callable(getattr(session, "close", None)):
-            with contextlib.suppress(Exception):
-                session.close()
+        with contextlib.suppress(Exception):
+            client.auth_log_out()
 
 
 class DownloadsView(LoggedView):

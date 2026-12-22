@@ -13,9 +13,9 @@ from plexbot.errors import AutoSelect, LoggedView
 from plexbot.tautulli_wrapper import TMDB, TMDB_KINDS, Tautulli
 from plexbot.ui.cards import item_choices, media_card, next_episode_line, plex_web_link
 from plexbot.ui.embeds import ErrorKind, Reply, error_state, service_down
-from plexbot.ui.format import join, plural, to_int
+from plexbot.ui.format import format_duration, join, plural, to_int
 from plexbot.ui.images import plex_image, poster_key
-from plexbot.utilities import format_duration, ignored_usernames, viewer_name
+from plexbot.utilities import ignored_usernames, viewer_name
 
 
 class TautulliUnavailable(Exception):

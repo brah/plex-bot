@@ -41,8 +41,7 @@ ALICE_ON_DISCORD = SimpleNamespace(mention="<@42>", display_name="Ali",
 
 @pytest.fixture(autouse=True)
 def mappings(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings",
-                        staticmethod(lambda: [{"plex_username": "mallory", "ignore": True}]))
+    utilities.UserMappings._set_mappings([{"plex_username": "mallory", "ignore": True}])
     patch_images(monkeypatch)
 
 
@@ -411,10 +410,10 @@ class TestCommands:
                                 get_member={42: alice, 43: bob, 44: eve}.get,
                                 me=SimpleNamespace(top_role=Role(0, 10)))
         monkeypatch.setattr(plex_stats, "top_role_ids", lambda: [1, 2, 3])
-        monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(lambda: [
+        utilities.UserMappings._set_mappings([
             {"plex_username": "alice", "discord_id": "42"}, {"plex_username": "bob", "discord_id": "43"},
             {"plex_username": "eve", "discord_id": "44"},
-        ]))
+        ])
 
         # This week: alice first, bob second, cara third but not linked to Discord; eve dropped out.
         rows = [{"user": "alice"}, {"user": "bob"}, {"user": "cara"}]

@@ -26,8 +26,7 @@ USERS = [{"username": "sam", "friendly_name": "Sam", "user_id": 1},
 
 @pytest.fixture(autouse=True)
 def setup(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings",
-                        staticmethod(lambda: [{"discord_id": "42", "plex_username": "sam"}]))
+    utilities.UserMappings._set_mappings([{"discord_id": "42", "plex_username": "sam"}])
     patch_images(monkeypatch)
 
 
@@ -135,7 +134,7 @@ def test_share_posts_the_summary_once(monkeypatch):
 
 
 def test_unlinked_person_is_told_to_pick_a_user(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings", staticmethod(list))
+    utilities.UserMappings._set_mappings([])
     recorder = Recorder(monkeypatch)
     _run(_open(), _tautulli())
     assert "aren't linked" in _edited_text(recorder)
@@ -185,11 +184,7 @@ def test_view_times_out_while_its_message_can_still_be_edited():
 
 
 def test_hidden_caller_is_told_so(monkeypatch):
-    monkeypatch.setattr(
-        utilities.UserMappings,
-        "load_user_mappings",
-        staticmethod(lambda: [{"discord_id": "42", "plex_username": "sam", "ignore": True}]),
-    )
+    utilities.UserMappings._set_mappings([{"discord_id": "42", "plex_username": "sam", "ignore": True}])
     recorder = Recorder(monkeypatch)
     _run(_open(), _tautulli())
     assert "hidden from stats" in _edited_text(recorder)
@@ -216,6 +211,26 @@ def test_year_plays_are_cached_between_users_and_failures_are_not(monkeypatch):
     _run(run, tautulli)
     assert len(tautulli.history_calls) == 1
     assert isinstance(recorder.last("edit_original_message")["view"], WrappedView)
+
+
+def test_ignore_changes_apply_at_once_and_only_one_year_is_kept(monkeypatch):
+    Recorder(monkeypatch)
+    tautulli = _tautulli([_row("alex", 4, 1, show="Cold Open")])
+
+    async def run(bot, cog):
+        async def viewers(year):
+            plays = await cog._year_plays(year, timezone.utc, 2026)
+            return {row["user"] for _started, row in plays}
+
+        assert await viewers(2026) == {"alex"}
+        utilities.UserMappings._set_mappings([{"plex_username": "alex", "ignore": True}])
+        assert await viewers(2026) == set()
+        utilities.UserMappings._set_mappings([])
+        assert await viewers(2026) == {"alex"}
+        await viewers(2025)
+        assert [year for year, *_ in cog._year_cache] == [2025]
+
+    _run(run, tautulli)
 
 
 @pytest.mark.parametrize("failure", ["error", "hang"])

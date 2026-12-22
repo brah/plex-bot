@@ -31,8 +31,7 @@ from plexbot.cogs.visualizations import (
 
 @pytest.fixture(autouse=True)
 def mappings(monkeypatch):
-    monkeypatch.setattr(utilities.UserMappings, "load_user_mappings",
-                        staticmethod(lambda: [{"plex_username": "mallory", "ignore": True}]))
+    utilities.UserMappings._set_mappings([{"plex_username": "mallory", "ignore": True}])
 
 
 def _at(y, m, d, h=20):

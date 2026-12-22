@@ -32,9 +32,8 @@ def map_file(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(UserMappings, "_mapping_file", str(path))
     monkeypatch.setattr(UserMappings, "_mappings", None)
-    monkeypatch.setattr(UserMappings, "_by_plex", None)
-    monkeypatch.setattr(UserMappings, "_by_discord", None)
-    monkeypatch.setattr(UserMappings, "_ignored", None)
+    monkeypatch.setattr(UserMappings, "_by_plex", {})
+    monkeypatch.setattr(UserMappings, "_by_discord", {})
     monkeypatch.setattr(UserMappings, "_unreadable", False)
     monkeypatch.setattr(UserMappings, "_unreadable_version", None)
     return path
@@ -280,7 +279,6 @@ def _roles(monkeypatch, tmp_path, guild_roles, *, user=None, **options):
     """Run /plexadmin roles in a guild holding guild_roles; returns what it sent and saved."""
     path = tmp_path / "top_roles.json"
     monkeypatch.setattr(utilities, "_TOP_ROLES_FILE", str(path))
-    monkeypatch.setattr(utilities, "_top_roles_cache", None)
     recorder = Recorder(monkeypatch)
     guild = SimpleNamespace(
         get_role={role.id: role for role in guild_roles}.get,
