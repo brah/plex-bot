@@ -5,6 +5,8 @@ What changed in each release, newest first. Releases are also on
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-22
+
 ### New features
 
 - `/plexadmin roles` picks the top-watcher roles in Discord, instead of their IDs in your settings.
