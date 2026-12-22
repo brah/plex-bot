@@ -120,7 +120,7 @@ class TestCommand:
         assert "Collateral" in embed.description
         assert "Bluey" not in embed.description
         assert "Heat" not in embed.description  # off-genre / watched
-        assert [f.filename for f in sent["files"]] == ["posters.png"]
+        assert [f.filename for f in sent["files"]] == ["posters.webp"]
         view = sent["view"]
         assert isinstance(view, RecommendationView)
         assert view.author_id == 42

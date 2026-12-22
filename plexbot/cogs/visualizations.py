@@ -655,7 +655,7 @@ class ChartMeasureButton(nextcord.ui.Button):
 
 class ChartView(LoggedView):
     """Controls under a public /plex chart: which chart, whose plays, window, plays vs watch time.
-    Anyone can use them. Everyone's plays are fetched once per window, so flipping views is free."""
+    Anyone can use them. Everyone's plays are fetched only for a window longer than any so far."""
 
     def __init__(
         self, cog: Visualizations, person: Optional[dict], days: int, timeout: float = 600
@@ -664,7 +664,8 @@ class ChartView(LoggedView):
         self.cog, self.kind, self.days, self.measure = cog, "media", days, PLAY_COUNT
         self.person = person
         self.viewer: Optional[str] = plex_username(person) if person else None
-        self.plays: Optional[List[Play]] = None
+        self.plays: Optional[List[Play]] = None  # everyone's, in the window shown
+        self.longest: Optional[Tuple[int, List[Play]]] = None  # the longest window fetched, its plays
         self.poster_cache: Dict[str, Optional[bytes]] = {}
         self.library: Optional[List[Tuple[date, str]]] = None
         self._lock = asyncio.Lock()
@@ -690,10 +691,15 @@ class ChartView(LoggedView):
                 self.library = await self.cog.library_titles()
                 if self.library is None:
                     return None
-        elif self.plays is None:
-            self.plays = await play_history.plays(self.cog.tautulli, self.days)
-            if self.plays is None:
-                return None
+        else:
+            tautulli = self.cog.tautulli
+            if self.longest is None or self.longest[0] < self.days:
+                plays = await play_history.plays(tautulli, self.days)
+                if plays is None:
+                    return None
+                self.longest = (self.days, plays)
+            since = await play_history.window_start(tautulli, self.days)
+            self.plays = [play for play in self.longest[1] if play[0] >= since]
         self.clear_items()
         self.add_item(ChartKindSelect(self.kind))
         if self.kind not in ("users", "library"):
@@ -713,11 +719,9 @@ class ChartView(LoggedView):
             before = (self.kind, self.days, self.viewer, self.measure, self.plays)
             self.kind = changes.get("kind", self.kind)
             self.measure = changes.get("measure", self.measure)
-            days = changes.get("days", self.days)
-            if self.kind == "months" and days < _MONTHS_MIN_DAYS:
-                days = 365
-            if days != self.days:
-                self.days, self.plays = days, None
+            self.days = changes.get("days", self.days)
+            if self.kind == "months" and self.days < _MONTHS_MIN_DAYS:
+                self.days = 365
             if self.kind == "users":
                 self.viewer = None
             elif "viewer" in changes:

@@ -261,7 +261,7 @@ class Wrapped(commands.Cog):
 
     async def _poster(self, key: str, rating_key: str) -> Optional[Attachment]:
         """The poster saved with a play, else the title's current one: Plex can drop a replaced poster."""
-        size = {"filename": "poster.jpg", "width": 400, "height": 600}
+        size = {"filename": "poster.jpg", "width": 300, "height": 450}
         image = await plex_image(self.tautulli, key, **size)
         if image:
             return image

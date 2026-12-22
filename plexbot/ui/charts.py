@@ -8,9 +8,11 @@ Attachment, or None when there is nothing to draw.
 import io
 import textwrap
 from datetime import date
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import PolyCollection
+from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num
 from matplotlib.figure import Figure
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from matplotlib.ticker import MaxNLocator
@@ -49,10 +51,21 @@ def _figure():
 
 def _save(fig: Figure, filename: str) -> Attachment:
     out = io.BytesIO()
-    fig.savefig(
-        out, format="png", facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.3
-    )
+    # bbox_inches="tight" measures the same box, but lays the whole chart out once more to do it.
+    box = fig.get_tightbbox(FigureCanvasAgg(fig).get_renderer()).padded(0.3)
+    fig.savefig(out, format="png", facecolor=fig.get_facecolor(), bbox_inches=box)
     return Attachment(filename, out.getvalue())
+
+
+def _draw_bars(ax, boxes: Iterable[Tuple[float, float, float, float]], **style) -> None:
+    """Bars from (left, bottom, right, top), as one shape: ax.bar draws the same pixels, but slowly,
+    as it makes an artist per bar."""
+    corners = [
+        ((left, bottom), (left, top), (right, top), (right, bottom))
+        for left, bottom, right, top in boxes
+    ]
+    ax.add_collection(PolyCollection(corners, snap=True, **style))
+    ax.autoscale_view()
 
 
 def bar_chart(
@@ -70,19 +83,20 @@ def bar_chart(
     fig, ax = _figure()
     peak = max(values)
     colours = [PEAK if value == peak else _accent() for value in values]
-    positions = list(range(len(values)))
-    shown = [label if i % label_every == 0 else "" for i, label in enumerate(labels)]
+    ticks, shown = range(0, len(values), label_every), labels[::label_every]
     if horizontal:
-        ax.barh(positions, values, color=colours, height=0.6)
-        ax.set_yticks(positions, shown)
+        _draw_bars(ax, [(0, y - 0.3, v, y + 0.3) for y, v in enumerate(values)], facecolors=colours)
+        ax.set_xlim(left=0)
+        ax.set_yticks(ticks, shown)
         ax.invert_yaxis()  # the biggest at the top
         ax.xaxis.grid(True, color=GRID, linewidth=0.8)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         ax.set_xlabel(unit, color=MUTED, fontsize=12)
         ax.tick_params(axis="y", colors=TEXT, labelsize=13)
     else:
-        ax.bar(positions, values, color=colours, width=0.7)
-        ax.set_xticks(positions, shown)
+        _draw_bars(ax, [(x - 0.35, 0, x + 0.35, v) for x, v in enumerate(values)], facecolors=colours)
+        ax.set_ylim(bottom=0)
+        ax.set_xticks(ticks, shown)
         ax.yaxis.grid(True, color=GRID, linewidth=0.8)
         ax.yaxis.set_major_locator(MaxNLocator(integer=True))
         ax.set_ylabel(unit, color=MUTED, fontsize=12)
@@ -164,10 +178,14 @@ def stacked_day_chart(
     if not days or not drawn:
         return None
     fig, ax = _figure()
-    bottoms = [0] * len(days)
+    ax.xaxis_date()
+    lefts, bottoms = date2num(days) - width / 2, [0] * len(days)
     for name, values in drawn.items():
-        ax.bar(days, values, bottom=bottoms, label=name, color=colours.get(name, TEXT), width=width)
-        bottoms = [b + v for b, v in zip(bottoms, values, strict=True)]
+        tops = [b + v for b, v in zip(bottoms, values, strict=True)]
+        boxes = zip(lefts, bottoms, lefts + width, tops, strict=True)
+        _draw_bars(ax, boxes, label=name, facecolors=colours.get(name, TEXT))
+        bottoms = tops
+    ax.set_ylim(bottom=0)
     _date_axis(ax, unit, len(drawn))
     return _save(fig, filename)
 

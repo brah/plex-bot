@@ -98,7 +98,7 @@ def test_your_own_year_is_public(monkeypatch, user):
     assert first["embeds"][0].title == "Wrapping your year…"
     edit = recorder.last("edit_original_message")
     assert edit["embeds"] == []
-    assert [file.filename for file in edit["files"]] == ["wrapped-1.png"]
+    assert [file.filename for file in edit["files"]] == ["wrapped-1.jpg"]
     view = edit["view"]
     assert isinstance(view, WrappedView)
     assert view.page.label == f"1 / {len(view.slides)}"
@@ -123,12 +123,12 @@ def test_paging_moves_between_slides(monkeypatch):
     recorder = Recorder(monkeypatch)
     view = _run(_click(recorder, "next"), _tautulli())
     sent = recorder.last("edit_message")
-    assert sent["file"].filename == "wrapped-2.png"
+    assert sent["file"].filename == "wrapped-2.jpg"
     assert view.page.label == f"2 / {len(view.slides)}"
     assert not view.back.disabled
     recorder.calls.clear()
     view = _run(_click(recorder, "next", "back"), _tautulli())
-    assert recorder.last("edit_message")["file"].filename == "wrapped-1.png"
+    assert recorder.last("edit_message")["file"].filename == "wrapped-1.jpg"
     assert view.back.disabled
 
 
@@ -140,7 +140,7 @@ def test_share_posts_the_summary_once(monkeypatch):
     assert len(posts) == 1
     post = posts[0]
     assert post["ephemeral"] is False
-    assert post["file"].filename == f"wrapped-{len(view.slides)}.png"
+    assert post["file"].filename == f"wrapped-{len(view.slides)}.jpg"
     assert "2026 on Plex" in post["content"]
     assert post["allowed_mentions"].users is False
     assert view.share.disabled and view.share.label == "Shared"
@@ -229,7 +229,7 @@ def test_tautulli_down(monkeypatch):
 def test_view_times_out_while_its_message_can_still_be_edited():
     """The command's token lasts 15 minutes; the view starts after the year is drawn."""
     async def build():
-        return WrappedView([Attachment("wrapped-1.png", b"x")], "x")
+        return WrappedView([Attachment("wrapped-1.jpg", b"x")], "x")
 
     assert asyncio.run(build()).timeout <= 600
 

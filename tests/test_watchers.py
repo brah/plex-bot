@@ -293,6 +293,23 @@ def test_history_rows_pages_until_a_short_page():
     assert calls == [(0, 2), (2, 2), (4, 2)]
 
 
+def test_latest_history_looks_past_a_month_only_when_it_has_too_few_plays():
+    client = Tautulli(api_key="k", tautulli_ip="host:8181")
+    calls = []
+
+    async def get_history(params):
+        calls.append(params)
+        rows = [{"row_id": 2}] if "after" in params else [{"row_id": 2}, {"row_id": 1}]
+        return {"response": {"result": "success", "data": {"data": rows[: params["length"]]}}}
+
+    client.get_history = get_history
+    latest = asyncio.run(client.get_latest_history(1, user_id=7))
+    assert client.data(latest)["data"] == [{"row_id": 2}]
+    assert [call["user_id"] for call in calls] == [7]
+    both = asyncio.run(client.get_latest_history(2))
+    assert client.data(both)["data"] == [{"row_id": 2}, {"row_id": 1}]
+
+
 def test_history_rows_drop_a_play_pushed_onto_the_next_page():
     """History is newest first, so a play that ends between two pages shifts every row down one."""
     client = Tautulli(api_key="k", tautulli_ip="host:8181")

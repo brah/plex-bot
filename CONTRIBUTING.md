@@ -122,6 +122,9 @@ Found against a live server:
 - `get_library_media_info` reads Tautulli's saved list of the library, so it also misses titles added
   since that list was built. `refresh=true` rebuilds it from Plex but drops the TV sizes **Calculate
   Total File Sizes** saved, so only `/plexadmin cache`'s Refresh now sends it. (From Tautulli's source.)
+- `get_history` and `get_library_media_info` redo the whole query for every page, so fetch few large
+  pages. Before late 2026, `get_history` also read every play to return one, unless bounded by `after`.
+- `pms_image_proxy` answers in PNG, about five times the size, unless `img_format` is `jpg`.
 - `get_home_stats` (`top_movies` and friends) still includes deleted titles, so a top title may not
   be lookup-able.
 - Hours and weekdays use the Tautulli server's timezone (from `get_settings`).

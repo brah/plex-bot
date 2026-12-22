@@ -271,7 +271,7 @@ class TestRecent:
             embed.description.split("\n")[0]
             == "🎬 **The Matrix (1999)** · added <t:1760000000:R>"
         )
-        assert [f.filename for f in sent["files"]] == ["posters.png"]
+        assert [f.filename for f in sent["files"]] == ["posters.webp"]
         select = next(c for c in sent["view"].children if isinstance(c, RecentDetailsSelect))
         assert [o.value for o in select.options] == ["101", "200"]
 
@@ -321,31 +321,10 @@ class TestDownloading:
                 raise fail
             return list(torrents)
 
-        def auth_log_in():
-            self.logins.append(username)
-
-        def auth_log_out():
-            self.logouts.append(username)
-
-        self.logins = []
-        self.logouts = []
         return SimpleNamespace(
             username=username,
-            auth_log_in=auth_log_in,
-            auth_log_out=auth_log_out,
             torrents=SimpleNamespace(info=SimpleNamespace(downloading=downloading)),
         )
-
-    def test_no_login_needed(self, monkeypatch):
-        """qBittorrent can let clients in without a login."""
-        recorder = Recorder(monkeypatch)
-        monkeypatch.setattr(
-            MediaCommands, "_qbit_client", staticmethod(lambda: self._client([], username=""))
-        )
-        _run(lambda bot, cog: MediaCommands.downloading.callback(cog, interaction(bot)))
-        assert "Nothing's downloading" in recorder.last("followup")["embeds"][0].description
-        assert self.logins == []
-        assert self.logouts == []
 
     def test_without_a_login_distinguishes_outage_from_auth_prompt(self, monkeypatch):
         recorder = Recorder(monkeypatch)
@@ -385,7 +364,7 @@ class TestDownloading:
             _run(lambda bot, cog: MediaCommands.downloading.callback(cog, interaction(bot)))
             assert text in recorder.last("followup")["embeds"][0].description
 
-    def test_downloads_with_refresh_click_and_logout(self, monkeypatch):
+    def test_downloads_with_refresh_click(self, monkeypatch):
         recorder = Recorder(monkeypatch)
         torrent = SimpleNamespace(
             name="Film",
@@ -404,11 +383,8 @@ class TestDownloading:
         async def run(bot, cog):
             await MediaCommands.downloading.callback(cog, interaction(bot))
             view = recorder.last("followup")["view"]
-            assert self.logouts == ["bot"]
             # Clicking Refresh updates the public card in place, or sends a private error if down.
-            monkeypatch.setattr(
-                MediaCommands, "_qbit_client", staticmethod(lambda: self._client([]))
-            )
+            cog._qbit = self._client([])
             bot._connection.store_view(view, MESSAGE_ID)
             bot._connection.parse_interaction_create(
                 component_payload(view.refresh_button.custom_id)

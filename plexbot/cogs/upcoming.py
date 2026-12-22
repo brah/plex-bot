@@ -243,32 +243,16 @@ class Upcoming(commands.Cog):
         today = datetime.now(zone).date()
         start = datetime.combine(today, day_start(), tzinfo=zone)
         end = start + timedelta(days=UPCOMING_DAYS)
-        rows, down = [], []
+        sources = {}
         if self.sonarr is not None:
-            episodes = await self.sonarr.calendar(start, end)
-            if episodes is None:
-                down.append("Sonarr")
-            else:
-                shows = (
-                    self._shows(self.media_cache.media_items.values()) if self.media_cache else []
-                )
-                rows += sonarr_rows(
-                    episodes, {show["tmdb_id"]: show for show in shows}, zone, today
-                )
+            sources["Sonarr"] = self._sonarr_rows(start, end)
         elif self.tmdb is not None:
-            tmdb_rows = await self._tmdb_rows(today)
-            if tmdb_rows is None:
-                down.append("TMDB")
-            else:
-                rows += tmdb_rows
+            sources["TMDB"] = self._tmdb_rows(today)
         if self.radarr is not None:
-            # A day either side: midnight UTC on a release date can fall outside the local window.
-            one_day = timedelta(days=1)
-            movies = await self.radarr.calendar(start - one_day, end + one_day)
-            if movies is None:
-                down.append("Radarr")
-            else:
-                rows += radarr_rows(movies, today)
+            sources["Radarr"] = self._radarr_rows(start, end)
+        server_id, *answers = await asyncio.gather(self.tautulli.server_id(), *sources.values())
+        down = [name for name, answer in zip(sources, answers, strict=True) if answer is None]
+        rows = [row for answer in answers for row in answer or []]
         if down and not rows:
             await service_down(" and ".join(down)).send(
                 interaction, ephemeral=True, replace_placeholder=True
@@ -277,13 +261,28 @@ class Upcoming(commands.Cog):
         if not rows:
             await empty_state("Nothing's coming up in the next week.").send(interaction)
             return
-        reply = upcoming_card(sorted(rows, key=_row_order), today, await self.tautulli.server_id())
+        reply = upcoming_card(sorted(rows, key=_row_order), today, server_id)
         if down:
             missing = " and ".join(down)
             reply.embeds[0].set_footer(
                 text=f"Couldn't reach {missing}, so some releases may be missing."
             )
         await reply.send(interaction)
+
+    async def _sonarr_rows(self, start: datetime, end: datetime) -> Optional[list]:
+        episodes = await self.sonarr.calendar(start, end)
+        if episodes is None:
+            return None
+        shows = self._shows(self.media_cache.media_items.values()) if self.media_cache else []
+        return sonarr_rows(
+            episodes, {show["tmdb_id"]: show for show in shows}, start.tzinfo, start.date()
+        )
+
+    async def _radarr_rows(self, start: datetime, end: datetime) -> Optional[list]:
+        # A day either side: midnight UTC on a release date can fall outside the local window.
+        one_day = timedelta(days=1)
+        movies = await self.radarr.calendar(start - one_day, end + one_day)
+        return None if movies is None else radarr_rows(movies, start.date())
 
     async def _tmdb_rows(self, today: date) -> Optional[list]:
         """The week's rows from what TMDB said; None when it has said nothing."""

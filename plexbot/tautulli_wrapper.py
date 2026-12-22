@@ -4,7 +4,7 @@ Radarr."""
 import ipaddress
 import json
 import logging
-from datetime import datetime, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any, ClassVar, Dict, Mapping, Optional
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -17,6 +17,8 @@ logger = logging.getLogger("plexbot.tautulli_wrapper")
 # A play stopped and resumed counts once, whatever Tautulli's "Group play history" setting.
 _GROUPED = {"grouping": 1}
 _REBUILD_TIMEOUT = 120  # seconds: Tautulli reads the whole library from Plex
+# Rows per request. Tautulli re-reads the whole table for every page, so few large pages are fastest.
+_PAGE = 10_000
 
 
 def on_the_internet(address: str) -> bool:
@@ -142,8 +144,19 @@ class Tautulli(_HTTPClient):
         """Get the Tautulli history."""
         return await self.api_call("get_history", {**(params or {}), **_GROUPED})
 
+    async def get_latest_history(self, length: int, **filters) -> Optional[Dict[str, Any]]:
+        """The newest `length` plays, from the last month when it has that many: older Tautulli versions
+        read every play they're asked about, however few they return."""
+        params = {**filters, "length": length, "order_column": "date", "order_dir": "desc"}
+        month_ago = date.today() - timedelta(days=30)
+        response = await self.get_history({**params, "after": month_ago.isoformat()})
+        found = (self.get_response_data(response, {}) or {}).get("data") or []
+        if self.check_response(response) and len(found) < length:
+            return await self.get_history(params)
+        return response
+
     async def get_history_rows(
-        self, params: Dict[str, Any], page: int = 1000, fields: Optional[tuple] = None
+        self, params: Dict[str, Any], page: int = _PAGE, fields: Optional[tuple] = None
     ) -> Optional[list]:
         """Every history row matching params, a page at a time; None when Tautulli didn't answer.
 
@@ -159,7 +172,7 @@ class Tautulli(_HTTPClient):
         )
 
     async def get_library_media_rows(
-        self, section_id, page: int = 1000, refresh: bool = False
+        self, section_id, page: int = _PAGE, refresh: bool = False
     ) -> Optional[list]:
         """Every title in a library, a page at a time; None when Tautulli didn't answer."""
         return await self._all_rows(
@@ -212,6 +225,7 @@ class Tautulli(_HTTPClient):
             "img": key.strip(),
             "width": width,
             "height": height,
+            "img_format": "jpg",  # Tautulli defaults to PNG, about five times the size
         }
         if fallback:
             params["fallback"] = fallback

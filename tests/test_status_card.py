@@ -288,7 +288,7 @@ def test_cog_library_sizes_are_cached_and_skip_slow_libraries(monkeypatch):
     assert sorted(cog.tautulli.calls[4:]) == ["3", "4"]  # TV with no size, and the one that timed out
 
 
-def _click_services(monkeypatch, latest):
+def _click_services(monkeypatch, latest, seconds_later):
     import plexbot.cogs.server_commands as server_commands
     from plexbot.cogs.server_commands import StatusView
 
@@ -301,6 +301,7 @@ def _click_services(monkeypatch, latest):
     async def run():
         bot, _cog = build_bot(FakeTautulli([]))
         view = StatusView(HEALTHY)
+        view.fetched -= seconds_later
         bot._connection.store_view(view, MESSAGE_ID)
         button = next(c for c in view.children if getattr(c, "label", None) == "Plex services")
         bot._connection.parse_interaction_create(component_payload(button.custom_id))
@@ -314,7 +315,7 @@ def test_services_button_opens_the_full_list_privately(monkeypatch):
     latest = PlexStatus(
         "none", "All Systems Operational", [Service("Relay service", "degraded_performance")]
     )
-    recorder = _click_services(monkeypatch, latest)
+    recorder = _click_services(monkeypatch, latest, seconds_later=90)
     assert recorder.kinds() == ["defer", "followup"]
     assert recorder.calls[0][1] == {"ephemeral": True, "with_message": True}
     sent = recorder.last("followup")
@@ -323,8 +324,16 @@ def test_services_button_opens_the_full_list_privately(monkeypatch):
 
 
 def test_services_button_falls_back_to_the_card_snapshot(monkeypatch):
-    recorder = _click_services(monkeypatch, None)
+    recorder = _click_services(monkeypatch, None, seconds_later=90)
     assert recorder.last("followup")["embeds"][0].description.count("🟢") == 4
+
+
+def test_services_button_reuses_what_the_card_just_fetched(monkeypatch):
+    degraded = PlexStatus("none", "", [Service("Relay service", "degraded_performance")])
+    recorder = _click_services(monkeypatch, degraded, seconds_later=10)
+    sent = recorder.last("send_message")
+    assert sent["ephemeral"] is True
+    assert sent["embeds"][0].description.count("🟢") == 4
 
 
 def test_presence_counts_every_stream_and_their_total_bandwidth(monkeypatch):

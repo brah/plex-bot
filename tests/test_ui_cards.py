@@ -16,7 +16,7 @@ from plexbot.ui.images import Attachment
 from plexbot.ui.theme import Colour, Limits
 
 NOW = datetime(2026, 10, 14, 20, 0, tzinfo=timezone.utc)
-STRIP = Attachment("posters.png", b"png")
+STRIP = Attachment("posters.webp", b"webp")
 
 
 class TestTitles:
@@ -63,7 +63,7 @@ class TestOverview:
                                 updated=NOW)
         assert embed.description.startswith("**2 streams** · 20.0 Mbps · updated <t:")
         assert embed.colour.value == Colour.PLAYING
-        assert embed.image.url == "attachment://posters.png"
+        assert embed.image.url == "attachment://posters.webp"
 
     def test_all_paused_is_amber(self):
         embed = stream_overview([EPISODE_PAUSED], bandwidth_kbps=0, strip=None, updated=NOW)

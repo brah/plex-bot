@@ -7,11 +7,15 @@ What changed in each release, newest first. Releases are also on
 
 ### Bug fixes
 
-- `/plex wrapped` no longer leaves a poster blank when the one saved with the play won't load but the title is still in Plex.
+- `/plex wrapped` no longer leaves a poster blank when the title is still in Plex.
+- The bot no longer takes up to 30 seconds to come online when Tautulli is unreachable.
 
 ### Changes
 
 - `/plex wrapped` posts your own year in the channel; someone else's is still shown only to you, with **Share**.
+- `/plex chart`, `/plex hot` and `/plex wrapped` are at least twice as fast with a long play history.
+- Replies with posters appear sooner, because the images are much smaller.
+- `/plex stats`, `/plex upcoming` and **Refresh** on `/plex downloading` respond faster, as does `/plex history` on older Tautulli versions.
 
 ## 1.7.0 - 2026-12-22
 

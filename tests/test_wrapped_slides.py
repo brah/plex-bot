@@ -60,7 +60,7 @@ def _sizes(slides):
 
 def test_story_draws_every_slide():
     slides = story(_year(), name="Sam", avatar=None, posters=POSTERS)
-    assert [slide.filename for slide in slides] == [f"wrapped-{n}.png" for n in range(1, 10)]
+    assert [slide.filename for slide in slides] == [f"wrapped-{n}.jpg" for n in range(1, 10)]
     assert _sizes(slides) == [SIZE] * 9
 
 
@@ -69,7 +69,7 @@ def test_story_skips_slides_with_nothing_to_say():
         _year(top_movie=None, genres=[], genre_posters=[]), name="Sam", avatar=None, posters=POSTERS
     )
     assert len(slides) == 7
-    assert slides[-1].filename == "wrapped-7.png"
+    assert slides[-1].filename == "wrapped-7.jpg"
     no_show = story(_year(top_show=None), name="Sam", avatar=None, posters=POSTERS)
     assert len(no_show) == 8
 

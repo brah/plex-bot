@@ -47,6 +47,16 @@ def configure_logging() -> None:
     _logging_configured = True
 
 
+async def check_tautulli(tautulli: Tautulli) -> None:
+    """Log whether Tautulli answers. Run in the background: an unreachable one takes up to 30 s to fail."""
+    response = await tautulli.get_server_info()
+    if Tautulli.check_response(response):
+        server_name = Tautulli.get_response_data(response, {}).get("pms_name", "Unknown")
+        logger.info(f"Tautulli connection established to server: {server_name}")
+    else:
+        logger.error("Tautulli connection test failed. Please check your API key and host settings.")
+
+
 async def initialize_resources():
     """Initialize shared resources that require async initialization."""
     resources = {}
@@ -58,13 +68,6 @@ async def initialize_resources():
     # Each client opens its shared HTTP session on its first request.
     tautulli = Tautulli(api_key=tautulli_apikey, tautulli_ip=tautulli_ip, use_https=tautulli_https)
     resources["tautulli"] = tautulli
-
-    test_response = await tautulli.get_server_info()
-    if Tautulli.check_response(test_response):
-        server_name = Tautulli.get_response_data(test_response, {}).get("pms_name", "Unknown")
-        logger.info(f"Tautulli connection established to server: {server_name}")
-    else:
-        logger.error("Tautulli connection test failed. Please check your API key and host settings.")
 
     tmdb_api_key = config.get("tmdb", "apikey")
     if tmdb_api_key:
@@ -157,6 +160,7 @@ class PlexBot(commands.Bot):
         install_slash_groups(self)
         load_cogs(self)
         self._emoji_task = asyncio.create_task(install_plex_emoji(self))
+        self._tautulli_check = asyncio.create_task(check_tautulli(self.shared_resources["tautulli"]))
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)

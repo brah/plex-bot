@@ -364,7 +364,8 @@ class StatsPageButton(nextcord.ui.Button):
 
 
 class StatsView(LoggedView):
-    """Page buttons under the public /plex stats message. Anyone can flip it; data was fetched once."""
+    """Page buttons under the public /plex stats message. Anyone can flip it; the stats were fetched
+    once, and a lazy page's image or chart is on its first click."""
 
     def __init__(self, pages: dict, lazy: Optional[dict] = None, timeout: float = 600):
         super().__init__(timeout=timeout)
@@ -374,8 +375,9 @@ class StatsView(LoggedView):
         }
         self.lazy: dict[str, Callable[[], Awaitable]] = lazy or {}
         self.latest = next(iter(pages), None)
-        for label in [*pages, *self.lazy]:
-            self.add_item(StatsPageButton(label))
+        for label in _PAGE_EMOJI:
+            if label in pages or label in self.lazy:
+                self.add_item(StatsPageButton(label))
 
     def show(self, label: str) -> Reply:
         """The page's reply, with its button highlighted."""
@@ -795,35 +797,29 @@ class PlexStats(commands.Cog):
         movies, shows = stats["popular_movies"], stats["popular_tv"]
         ignored = ignored_usernames()
         users = [row for row in stats["top_users"] if plex_username(row) not in ignored]
-        strips = await asyncio.gather(
-            fetch_sectioned_strip(
-                self.tautulli,
-                [
-                    ("MOVIES", Colour.MOVIE, _poster_keys(movies[:_TEASER])),
-                    ("TV", Colour.TV, _poster_keys(shows[:_TEASER])),
-                ],
-            ),
-            _poster_strip(self.tautulli, movies),
-            _poster_strip(self.tautulli, shows),
+        strip = await fetch_sectioned_strip(
+            self.tautulli,
+            [
+                ("MOVIES", Colour.MOVIE, _poster_keys(movies[:_TEASER])),
+                ("TV", Colour.TV, _poster_keys(shows[:_TEASER])),
+            ],
         )
+
+        async def media_page(kind: str, rows: list):
+            strip = await _poster_strip(self.tautulli, rows)
+            return media_card(kind, stats, libraries, days=days, strip=strip), strip
+
+        lazy = {
+            "Movies": partial(media_page, "movie", movies),
+            "TV": partial(media_page, "show", shows),
+        }
         charts = self.bot.get_cog("Visualizations")  # the Activity page's chart lives there
-        lazy = (
-            {"Activity": partial(charts.activity_page, min(days, _ACTIVITY_DAYS))}
-            if charts
-            else None
-        )
+        if charts:
+            lazy["Activity"] = partial(charts.activity_page, min(days, _ACTIVITY_DAYS))
         top_avatar = viewer_avatar(self.bot, users[0]) if users else None
         view = StatsView(
             {
-                "Overview": (overview_card(stats, libraries, days=days, strip=strips[0]), strips[0]),
-                "Movies": (
-                    media_card("movie", stats, libraries, days=days, strip=strips[1]),
-                    strips[1],
-                ),
-                "TV": (
-                    media_card("show", stats, libraries, days=days, strip=strips[2]),
-                    strips[2],
-                ),
+                "Overview": (overview_card(stats, libraries, days=days, strip=strip), strip),
                 "Users": (users_card(users, name=self._mention, avatar=top_avatar), None),
             },
             lazy=lazy,
@@ -845,13 +841,13 @@ class PlexStats(commands.Cog):
     ):
         await interaction.response.defer()
         person = None
-        params = {"length": _HISTORY_ROWS + 25, "order_column": "date", "order_dir": "desc"}
+        length, filters = _HISTORY_ROWS + 25, {}  # room for ignored users' plays
         if user:
             person, ok = await self.users.resolve(interaction, user)
             if not ok:
                 return
-            params.update(user_id=person.get("user_id"), length=_HISTORY_ROWS)
-        response = await self.tautulli.get_history(params)
+            length, filters = _HISTORY_ROWS, {"user_id": person.get("user_id")}
+        response = await self.tautulli.get_latest_history(length, **filters)
         if not Tautulli.check_response(response):
             await service_down("Tautulli").send(
                 interaction, ephemeral=True, replace_placeholder=True

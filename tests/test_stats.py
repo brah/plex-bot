@@ -485,17 +485,17 @@ class TestCommands:
         sent = recorder.last("followup")
         assert [f.name for f in sent["embeds"][0].fields] == ["🎬 Top movies"]
         assert sent["embeds"][0].footer.text == "10 movies"
-        assert [f.filename for f in sent["files"]] == ["posters.png"]
+        assert [f.filename for f in sent["files"]] == ["posters.webp"]
         assert opened == [
             ("Overview", ButtonStyle.primary),
             ("Movies", ButtonStyle.secondary),
             ("TV", ButtonStyle.secondary),
             ("Users", ButtonStyle.secondary),
         ]
-        flipped = next(kwargs for kind, kwargs in recorder.calls if kind == "edit_message")
+        flipped = recorder.last("edit_original_message")
         assert flipped["embeds"][0].title == "🎬 Movie stats"
         assert flipped["embeds"][0].fields[0].value == "`1.` **Heat (1995)** · 3 plays · 2 people"
-        assert [f.filename for f in flipped["files"]] == ["posters.png"]
+        assert [f.filename for f in flipped["files"]] == ["posters.webp"]
         assert on_movies[:2] == [ButtonStyle.secondary, ButtonStyle.primary]
 
     def test_overview_posters_are_only_the_titles_it_lists(self, monkeypatch):

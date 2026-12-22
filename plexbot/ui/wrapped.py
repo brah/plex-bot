@@ -121,20 +121,23 @@ def fit_lines(
 
 
 @lru_cache(maxsize=1)
-def _glow() -> Image.Image:
-    """The soft gold glow behind a slide's hero, as a mask (blurred small, then scaled up)."""
+def _gold_background() -> Image.Image:
+    """Dark, with a soft gold glow behind a slide's hero (blurred small, then scaled up)."""
     small = Image.new("L", (W // 4, H // 4), 0)
     box = (W // 4 * 0.62, H // 4 * 0.0, W // 4 * 0.98, H // 4 * 0.62)
     ImageDraw.Draw(small).ellipse(box, fill=150)
-    return small.filter(ImageFilter.GaussianBlur(28)).resize(SIZE, Image.BILINEAR)
+    glow = small.filter(ImageFilter.GaussianBlur(28)).resize(SIZE, Image.BILINEAR)
+    image = Image.new("RGB", SIZE, BACKGROUND)
+    image.paste(Image.new("RGB", SIZE, GOLD), mask=glow)
+    return image
 
 
 def _canvas(tint: Optional[int] = None) -> Image.Image:
     """The background: dark with the gold glow, or fading into a poster's colour."""
-    image = Image.new("RGB", SIZE, BACKGROUND)
     if tint is None:
-        image.paste(Image.new("RGB", SIZE, GOLD), mask=_glow())
+        image = _gold_background().copy()
     else:
+        image = Image.new("RGB", SIZE, BACKGROUND)
         colour = tuple(int(((tint >> shift) & 0xFF) * 0.55) for shift in (16, 8, 0))
         ramp = [0 if x < W * 0.4 else int(230 * (x - W * 0.4) / (W * 0.6)) for x in range(W)]
         mask = Image.new("L", (W, 1))
@@ -257,12 +260,19 @@ def _paste_poster(
     image.paste(tile, (dx, dy), tile)
 
 
-def _kernel(image: Image.Image, slot: str, xy: Tuple[int, int], size: int) -> None:
+@lru_cache(maxsize=2)
+def _resized_mascot(slot: str, size: int) -> Optional[Image.Image]:
     art = mascot(slot)
+    if not art:
+        return None
+    with Image.open(io.BytesIO(art.data)) as raw:
+        return raw.convert("RGBA").resize((size, size), Image.LANCZOS)
+
+
+def _kernel(image: Image.Image, slot: str, xy: Tuple[int, int], size: int) -> None:
+    art = _resized_mascot(slot, size)
     if art:
-        with Image.open(io.BytesIO(art.data)) as raw:
-            resized = raw.convert("RGBA").resize((size, size), Image.LANCZOS)
-        image.paste(resized, xy, resized)
+        image.paste(art, xy, art)
 
 
 def _day(day) -> str:
@@ -520,7 +530,7 @@ _SLIDES = (
 def story(
     year: WrappedYear, *, name: str, avatar: Optional[bytes], posters: Dict[str, bytes]
 ) -> List[Attachment]:
-    """Every slide with something to say, in order, as wrapped-1.png onwards; summary is last."""
+    """Every slide with something to say, in order, as wrapped-1.jpg onwards; summary is last."""
     pool = _PosterPool(posters)
     images = [slide(year, name=name, avatar=avatar, pool=pool) for slide in _SLIDES]
     attachments = []
@@ -528,6 +538,6 @@ def story(
         if image is None:
             continue
         out = io.BytesIO()
-        image.save(out, format="PNG")
-        attachments.append(Attachment(f"wrapped-{len(attachments) + 1}.png", out.getvalue()))
+        image.save(out, format="JPEG", quality=92, subsampling=0)  # full colour detail for the text
+        attachments.append(Attachment(f"wrapped-{len(attachments) + 1}.jpg", out.getvalue()))
     return attachments

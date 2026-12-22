@@ -158,7 +158,7 @@ def _compose(
             canvas.paste(tile, (x, r * (height + gap)))
             x += tile.width + gap
     out = io.BytesIO()
-    canvas.save(out, format="PNG")
+    canvas.save(out, format="WEBP", quality=90, method=0)  # method 0: the fastest to encode
     return Attachment(filename, out.getvalue())
 
 
@@ -166,7 +166,7 @@ def poster_strip(
     posters: Sequence[bytes],
     *,
     extra: int = 0,
-    filename: str = "posters.png",
+    filename: str = "posters.webp",
     height: int = 300,
     gap: int = 8,
 ) -> Optional[Attachment]:
@@ -223,7 +223,7 @@ def section_tile(heading: str, colour: int, height: int = 300) -> Image.Image:
 def sectioned_strip(
     sections: Sequence[Tuple[str, int, Sequence[bytes]]],
     *,
-    filename: str = "posters.png",
+    filename: str = "posters.webp",
     height: int = 300,
     gap: int = 8,
 ) -> Optional[Attachment]:

@@ -2,7 +2,6 @@
 and /plexadmin cache."""
 
 import asyncio
-import contextlib
 import difflib
 import logging
 import random
@@ -211,18 +210,6 @@ def downloads_card(active, stalled, *, now: float) -> Reply:
     return Reply([embed], [art] if art else [])
 
 
-def _fetch_downloading_torrents(client):
-    """Active and stalled torrents, logging in and out when there's a username."""
-    if not client.username:
-        return client.torrents.info.downloading()
-    client.auth_log_in()
-    try:
-        return client.torrents.info.downloading()
-    finally:
-        with contextlib.suppress(Exception):
-            client.auth_log_out()
-
-
 class DownloadsView(LoggedView):
     """Refresh on the public /plex downloading message; read-only, so anyone can use it."""
 
@@ -312,6 +299,9 @@ class MediaCommands(commands.Cog):
         self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
         self.media_cache: MediaCache = bot.shared_resources.get("media_cache")
         self.details = MediaDetails(bot, self.tautulli)
+        # Kept for its login, which costs far more than the list; it logs back in when that expires.
+        self._qbit: Optional[qbittorrentapi.Client] = None
+        self._qbit_lock = asyncio.Lock()  # its login isn't safe to run in two threads at once
         logger.info("MediaCommands cog initialized.")
 
     # --- /plex movie and /plex tv ---------------------------------------------------
@@ -565,7 +555,9 @@ class MediaCommands(commands.Cog):
 
     async def render_downloads(self) -> tuple:
         """(reply, ok): the downloads card, or the error to send privately."""
-        client = self._qbit_client()
+        if self._qbit is None:
+            self._qbit = self._qbit_client()
+        client = self._qbit
         if client is None:
             return (
                 error_state(
@@ -576,7 +568,8 @@ class MediaCommands(commands.Cog):
                 False,
             )
         try:
-            torrents = await asyncio.to_thread(_fetch_downloading_torrents, client)
+            async with self._qbit_lock:
+                torrents = await asyncio.to_thread(client.torrents.info.downloading)
         except (qbittorrentapi.LoginFailed, qbittorrentapi.Forbidden403Error):
             logger.exception("Login to qBittorrent failed.")
             if not client.username:

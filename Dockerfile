@@ -26,6 +26,9 @@ RUN groupadd --gid 1000 app \
 # App code, root-owned so the bot can't modify it. Local state (config.json, map.json,
 # cache/, .env) is excluded via .dockerignore and never baked in.
 COPY --chmod=a+rX . .
+# The base image has no .pyc files for the standard library, and the bot can't write any: importing
+# everything once here saves compiling it again on every start.
+RUN PYTHONDONTWRITEBYTECODE= python -c "import importlib; from plexbot.bot import cog_names; [importlib.import_module(name) for name in cog_names()]"
 
 # The release workflow passes the version from its tag; a local build reports "dev".
 ARG VERSION=dev

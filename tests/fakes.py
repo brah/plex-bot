@@ -210,6 +210,7 @@ class FakeTautulli:
         return self._ok({"data": rows})
 
     get_history_rows = Tautulli.get_history_rows
+    get_latest_history = Tautulli.get_latest_history
     get_library_media_rows = Tautulli.get_library_media_rows
     _all_rows = Tautulli._all_rows
     server_id = Tautulli.server_id

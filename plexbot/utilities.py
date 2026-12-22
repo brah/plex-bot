@@ -21,7 +21,10 @@ logger = logging.getLogger("plexbot.utilities")
 
 # --- secrets in logs -----------------------------------------------------------
 # aiohttp errors include the full request URL, and Tautulli/TMDB keys travel as query parameters.
-_SECRET_PARAM = re.compile(r"((?:apikey|api_key|token|password)=)[^&\s'\"]+", re.IGNORECASE)
+# Matching from the "=", not each name, keeps redacting a whole log fast.
+_SECRET_PARAM = re.compile(
+    r"=(?:(?<=apikey=)|(?<=api_key=)|(?<=token=)|(?<=password=))[^&\s'\"]+", re.IGNORECASE
+)
 _REDACTED = "[REDACTED]"
 
 
@@ -31,7 +34,7 @@ def redact(text: str, secrets) -> str:
     # Longest first, so a secret containing another is replaced whole.
     for value in sorted(values, key=len, reverse=True):
         text = text.replace(value, _REDACTED)
-    return _SECRET_PARAM.sub(rf"\g<1>{_REDACTED}", text)
+    return _SECRET_PARAM.sub(f"={_REDACTED}", text)
 
 
 def config_secrets() -> list:

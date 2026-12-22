@@ -371,21 +371,25 @@ def build_status_reply(
     return Reply([embed], [art] if art else [])
 
 
+_SERVICES_FRESH = 60  # seconds the card's list of Plex services is shown without asking again
+
+
 class StatusView(LoggedView):
     """Under the public /plex status card: the full list of plex.tv services, privately."""
 
     def __init__(self, plex_status: PlexStatus, timeout: float = 600):
         super().__init__(timeout=timeout)
-        self.plex_status = plex_status
+        self.plex_status, self.fetched = plex_status, time.monotonic()
 
     @nextcord.ui.button(
         label="Plex services", emoji="\U0001f4e1", style=nextcord.ButtonStyle.secondary
     )
     async def services_button(self, button: nextcord.ui.Button, interaction: nextcord.Interaction):
-        await interaction.response.defer(ephemeral=True, with_message=True)
-        latest = await fetch_status()
-        if latest is not None:
-            self.plex_status = latest
+        if time.monotonic() - self.fetched > _SERVICES_FRESH:
+            await interaction.response.defer(ephemeral=True, with_message=True)
+            latest = await fetch_status()
+            if latest is not None:
+                self.plex_status, self.fetched = latest, time.monotonic()
         await services_card(self.plex_status, now=nextcord.utils.utcnow()).send(
             interaction, ephemeral=True
         )
@@ -573,9 +577,7 @@ class ServerCommands(commands.Cog):
         message = "Nobody's watching right now."
         if not is_truthy(config.get("discord", "show_recent_viewers")):
             return message
-        response = await self.tautulli.get_history(
-            {"length": 25, "order_column": "date", "order_dir": "desc"}
-        )
+        response = await self.tautulli.get_latest_history(25)
         if not Tautulli.check_response(response):
             return message
         rows = last_viewers(

@@ -454,23 +454,27 @@ class TestChartView:
             isinstance(c, nextcord.ui.StringSelect) for c in view.children[1:]
         )  # no viewer dropdown
 
-    def test_window_buttons_refetch_and_long_windows_go_weekly(self, monkeypatch):
+    def test_window_buttons_fetch_only_longer_windows_and_long_ones_go_weekly(self, monkeypatch):
         recorder, tautulli = self._open(monkeypatch)
+        tautulli.history = _history(("alice", 2, "episode"), ("bob", 14 * 24, "movie"))
 
         async def run(bot, cog):
             await _open(bot, cog)
             view = recorder.last("followup")["view"]
+            thirty = recorder.last("followup")["embeds"][0]
             await view.children[2].callback(interaction(bot))  # 7 days
             seven = recorder.last("edit_original_message")["embeds"][0]
+            assert len(tautulli.history_calls) == 1
             await view.children[5].callback(interaction(bot))  # 1 year
-            return seven, view
+            return thirty, seven, view
 
-        seven, view = _run(run, tautulli)
-        assert seven.description.startswith("-# Last 7 days")
+        thirty, seven, view = _run(run, tautulli)
+        assert thirty.description.startswith("-# Last 30 days · 2 plays")
+        assert seven.description.startswith("-# Last 7 days · 1 play\n")
         year = recorder.last("edit_original_message")["embeds"][0]
         assert year.title == "🎞️ Plays per week"
         assert year.description.startswith("-# Last 365 days")
-        assert len(tautulli.history_calls) == 3
+        assert len(tautulli.history_calls) == 2
         assert view.children[5].style == nextcord.ButtonStyle.primary
 
     def test_plays_per_month_greys_out_short_windows(self, monkeypatch):
@@ -644,7 +648,7 @@ class TestChartView:
             await _open(bot, cog)
             view = recorder.last("followup")["view"]
             tautulli.history_reachable = False
-            await view.children[2].callback(interaction(bot))  # 7 days
+            await view.children[5].callback(interaction(bot))  # 1 year
             sent = recorder.last("followup")
             tautulli.history_reachable = True
             await _pick(view.children[0], "days").callback(interaction(bot))
@@ -653,7 +657,7 @@ class TestChartView:
         sent = _run(run, tautulli)
         assert sent["ephemeral"] is True
         assert "Couldn't reach **Tautulli**" in sent["embeds"][0].description
-        # The failed 7-day click didn't stick: the message still showed 30 days.
+        # The failed 1-year click didn't stick: the message still showed 30 days.
         assert recorder.last("edit_original_message")["embeds"][0].description.startswith("-# Last 30 days")
 
 

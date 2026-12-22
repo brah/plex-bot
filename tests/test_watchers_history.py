@@ -82,7 +82,7 @@ def test_nobody_watching_lists_last_viewers_when_enabled(monkeypatch):
     assert "Bob" in description
     assert "Mallory" not in description
     assert description.endswith("-# Hit Refresh to check again.")
-    assert tautulli.history_calls == [{"length": 25, "order_column": "date", "order_dir": "desc"}]
+    assert tautulli.history_calls[-1] == {"length": 25, "order_column": "date", "order_dir": "desc"}
 
 
 def test_last_seen_mentions_linked_viewers(monkeypatch):

@@ -41,7 +41,7 @@ def test_overview_has_refresh_and_details_select(monkeypatch):
 
     reply, view = asyncio.run(run())
     assert reply.embeds[0].title == "Now playing"
-    assert [a.filename for a in reply.attachments] == ["posters.png"]
+    assert [a.filename for a in reply.attachments] == ["posters.webp"]
     select = next(c for c in view.children if isinstance(c, StreamDetailsSelect))
     assert [o.value for o in select.options] == ["abc", "def"]
     assert not any(getattr(c, "label", None) == "Manage streams" for c in view.children)

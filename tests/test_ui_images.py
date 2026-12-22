@@ -5,6 +5,7 @@ import io
 
 import pytest
 from PIL import Image
+from pytest import approx
 
 import plexbot.ui.images as images
 from plexbot.ui.images import (
@@ -120,7 +121,8 @@ class TestPosterStrip:
         strip = poster_strip([png()] * 5, extra=4, gap=8)
         with Image.open(io.BytesIO(strip.data)) as im:
             assert im.size == (6 * 200 + 5 * 8, 300)
-            assert im.getpixel((5 * 208 + 100, 150))[:3] == (32, 34, 37)  # the "+4" tile, last
+            last = im.getpixel((5 * 208 + 100, 150))  # the "+4" tile
+            assert last[:3] == approx((32, 34, 37), abs=2)
 
     def test_wraps_into_two_even_rows(self):
         for count, per_row in ((12, 6), (10, 5), (7, 4)):
@@ -131,12 +133,13 @@ class TestPosterStrip:
         strip = poster_strip([png()] * 6, extra=4, gap=8)
         with Image.open(io.BytesIO(strip.data)) as im:
             assert im.size == (4 * 200 + 3 * 8, 608)
-            assert im.getpixel((2 * 208 + 100, 308 + 150))[:3] == (32, 34, 37)  # end of the second row
+            last = im.getpixel((2 * 208 + 100, 308 + 150))  # the end of the second row
+            assert last[:3] == approx((32, 34, 37), abs=2)
 
     def test_invalid_images_skipped_and_none_when_empty(self):
         assert poster_strip([b"not an image"]) is None
         assert poster_strip([]) is None
-        assert poster_strip([b"junk", png()]).filename == "posters.png"
+        assert poster_strip([b"junk", png()]).filename == "posters.webp"
 
 
 class TestSectionedStrip:
@@ -146,9 +149,11 @@ class TestSectionedStrip:
         )
         with Image.open(io.BytesIO(strip.data)) as im:
             assert im.size == (4 * 200 + 3 * 8, 2 * 300 + 8)  # the widest row: divider + 3 posters
-            assert im.getpixel((100, 150))[:3] == (32, 34, 37)  # the MOVIES divider leads the first row
-            assert im.getpixel((2, 150))[:3] == (0xE5, 0xA0, 0x0D)  # edged in the movie colour
-            assert im.getpixel((208 + 100, 308 + 150))[:3] == (0, 0, 255)  # TV's poster, after its divider
+            divider, edge = im.getpixel((100, 150)), im.getpixel((2, 150))
+            assert divider[:3] == approx((32, 34, 37), abs=2)  # MOVIES leads the first row
+            assert edge[:3] == approx((0xE5, 0xA0, 0x0D), abs=8)  # edged in the movie colour
+            tv = im.getpixel((208 + 100, 308 + 150))  # TV's poster, after its divider
+            assert tv[:3] == approx((0, 0, 255), abs=2)
             assert im.getpixel((2 * 208 + 100, 308 + 150))[3] == 0  # the shorter row leaves the rest clear
 
     def test_sections_without_posters_are_left_out(self):
