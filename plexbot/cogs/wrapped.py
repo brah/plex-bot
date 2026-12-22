@@ -256,13 +256,25 @@ class Wrapped(commands.Cog):
                 )
             )
         )
-        images = await asyncio.gather(
-            *(
-                plex_image(self.tautulli, key, filename="poster.jpg", width=400, height=600)
-                for key in keys
-            )
-        )
+        images = await asyncio.gather(*(self._poster(key, year.poster_items[key]) for key in keys))
         return {key: image.data for key, image in zip(keys, images, strict=True) if image}
+
+    async def _poster(self, key: str, rating_key: str) -> Optional[Attachment]:
+        """The poster saved with a play, else the title's current one: Plex can drop a replaced poster."""
+        size = {"filename": "poster.jpg", "width": 400, "height": 600}
+        image = await plex_image(self.tautulli, key, **size)
+        if image:
+            return image
+
+        async def current() -> Optional[Attachment]:
+            metadata = Tautulli.data(await self.tautulli.get_metadata(rating_key)) or {}
+            return await plex_image(self.tautulli, metadata.get("thumb"), **size)
+
+        try:
+            return await asyncio.wait_for(current(), timeout=IMAGE_TIMEOUT)
+        except TimeoutError:
+            logger.warning(f"Timed out looking up the current poster of {rating_key}")
+            return None
 
     async def _avatar(self, person: dict) -> Optional[bytes]:
         """Their Discord avatar when linked; Plex avatars would need a fetch from plex.tv."""

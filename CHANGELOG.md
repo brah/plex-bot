@@ -5,6 +5,10 @@ What changed in each release, newest first. Releases are also on
 
 ## Unreleased
 
+### Bug fixes
+
+- `/plex wrapped` no longer leaves a poster blank when the one saved with the play won't load but the title is still in Plex.
+
 ### Changes
 
 - `/plex wrapped` posts your own year in the channel; someone else's is still shown only to you, with **Share**.

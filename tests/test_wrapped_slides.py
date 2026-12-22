@@ -42,6 +42,7 @@ def _year(**changes) -> WrappedYear:
             Pick("s-3", "Cold Open", None, 1800),
             Pick("m-2", "Red Meridian", "/t/red", 900),
         ],
+        poster_items={},
     )
     return replace(year, **changes)
 

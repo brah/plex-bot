@@ -19,6 +19,7 @@ from fakes import (
 from plexbot import utilities
 from plexbot.cogs.wrapped import Wrapped, WrappedView
 from plexbot.ui.images import Attachment
+from plexbot.wrapped_year import wrap_year
 
 USERS = [{"username": "sam", "friendly_name": "Sam", "user_id": 1},
          {"username": "alex", "friendly_name": "Alex", "user_id": 2}]
@@ -166,6 +167,42 @@ def test_someone_elses_year_is_private(monkeypatch):
     assert recorder.calls[0][1]["ephemeral"] is True
     assert view.share in view.children
     assert "Alex" in view.share_text
+
+
+def test_a_poster_that_wont_load_uses_the_titles_current_one(monkeypatch):
+    async def get_image(self, key, width=300, height=450, fallback=None):
+        return None if key == "/t/Cold Open" else (key or "").encode() or None
+
+    monkeypatch.setattr(FakeTautulli, "get_image", get_image)
+    tautulli = _tautulli()
+    tautulli.metadata = {"s-Cold Open": {"thumb": "/t/current"}}
+
+    async def run(bot, cog):
+        plays = await cog._year_plays(2026, timezone.utc, 2026)
+        return await cog._posters(wrap_year(plays, "sam", {}.get, 2026))
+
+    posters = _run(run, tautulli)
+    assert posters["/t/Cold Open"] == b"/t/current"
+    assert posters["/t/Night Ferry"] == b"/t/Night Ferry"
+
+
+def test_a_slow_current_poster_lookup_is_given_up(monkeypatch):
+    from plexbot.cogs import wrapped
+
+    async def no_image(self, key, width=300, height=450, fallback=None):
+        return None
+
+    async def hang(self, rating_key):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(wrapped, "IMAGE_TIMEOUT", 0.01)
+    monkeypatch.setattr(FakeTautulli, "get_image", no_image)
+    monkeypatch.setattr(FakeTautulli, "get_metadata", hang)
+
+    async def run(bot, cog):
+        return await asyncio.wait_for(cog._poster("/t/old", "1"), timeout=5)
+
+    assert _run(run, _tautulli()) is None
 
 
 def test_not_enough_to_wrap(monkeypatch):

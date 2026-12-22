@@ -6,7 +6,7 @@ Only movie and episode plays count: every song is a play, so music would swamp t
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from plexbot.ui.format import hour_label, plural
 from plexbot.ui.images import poster_key
@@ -88,6 +88,7 @@ class WrappedYear:
     busiest_month_seconds: int
     personality: Tuple[str, str]  # (title, line)
     top5: List[Pick]
+    poster_items: Dict[str, str]  # image key -> rating key of its movie or show
 
 
 def _pct(share: float) -> int:
@@ -133,7 +134,7 @@ def wrap_year(
         return None
     mine.sort(key=lambda play: play[0])
 
-    picks, kinds = {}, {}
+    picks, kinds, poster_items = {}, {}, {}
     pick_seconds: Counter = Counter()
     episodes = defaultdict(set)
     show_days: Counter = Counter()  # (show, date) -> episodes started that day
@@ -144,7 +145,10 @@ def wrap_year(
     for started, row in mine:
         key, length = history_work_key(row), play_seconds(row)
         pick_seconds[key] += length
-        picks[key] = (history_work_title(row), poster_key(row))  # the latest play's poster wins
+        poster = poster_key(row)
+        picks[key] = (history_work_title(row), poster)  # the latest play's poster wins
+        if poster:
+            poster_items[poster] = key
         kinds[key] = row["media_type"]
         if row["media_type"] == "episode":
             episodes[key].add(str(row.get("rating_key")))
@@ -231,4 +235,5 @@ def wrap_year(
         busiest_month_seconds=months[busiest],
         personality=personality,
         top5=ranked[:5],
+        poster_items=poster_items,
     )

@@ -221,7 +221,8 @@ class Tautulli(_HTTPClient):
                 if response.status == 200 and "image" in (response.content_type or ""):
                     return await response.read()
                 logger.warning(
-                    f"Failed to fetch image: status={response.status}, content_type={response.content_type}"
+                    f"Failed to fetch image {key}: status={response.status}, "
+                    f"content_type={response.content_type}"
                 )
         except (aiohttp.ClientError, TimeoutError) as e:
             logger.error(f"Error fetching image {key}: {e}")
