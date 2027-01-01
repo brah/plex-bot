@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from functools import partial
 from itertools import accumulate
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
 
 import nextcord
 from nextcord.ext import commands
@@ -37,6 +37,7 @@ from plexbot.ui.theme import Colour, Limits, brand_colour
 from plexbot.utilities import (
     history_work_key,
     history_work_title,
+    ignored_usernames,
     play_seconds,
     plex_username,
     viewer_avatar,
@@ -351,6 +352,8 @@ _CHARTS = {
 _DEFAULT_DAYS = 30
 _WINDOWS = {"7 days": 7, "30 days": 30, "90 days": 90, "1 year": 365}
 _MONTHS_MIN_DAYS = 90  # a month-by-month chart over a shorter window is a bar or two
+_PLAYS_TTL = 300  # 5 minutes: how long open charts share one fetch of the plays
+_PlaysKey = Tuple[str, FrozenSet[str]]  # timezone, the ignored users the plays leave out
 
 
 def chart_title(kind: str, days: int, measure: Measure = PLAY_COUNT) -> str:
@@ -374,6 +377,44 @@ class Visualizations(commands.Cog):
         self.bot = bot
         self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
         self.users = PlexUsers(bot, self.tautulli)
+        # The longest window fetched, and its start. One at a time: 100,000 plays take over 100 MB.
+        self._plays_cache: Dict[_PlaysKey, Tuple[datetime, List[Play]]] = {}
+        self._plays_expiry: Optional[asyncio.TimerHandle] = None
+        self._plays_inflight: Dict[Tuple[datetime, _PlaysKey], asyncio.Task] = {}
+
+    def cog_unload(self) -> None:
+        for task in self._plays_inflight.values():
+            task.cancel()
+        if self._plays_expiry:
+            self._plays_expiry.cancel()
+        self._plays_cache.clear()
+
+    async def plays(self, days: int) -> Optional[List[Play]]:
+        """Everyone's plays in the last `days` days, from a fetch every chart shares; None if Tautulli
+        didn't answer."""
+        since = await play_history.window_start(self.tautulli, days)
+        key = (str(since.tzinfo), frozenset(ignored_usernames()))
+        cached = self._plays_cache.get(key)
+        if cached and cached[0] <= since:
+            return [play for play in cached[1] if play[0] >= since]
+        inflight = self._plays_inflight.get((since, key))
+        if inflight is not None:
+            return await asyncio.shield(inflight)
+        task = asyncio.create_task(play_history.plays_between(self.tautulli, since))
+        self._plays_inflight[since, key] = task
+        try:
+            plays = await asyncio.shield(task)
+        finally:
+            del self._plays_inflight[since, key]
+        cached = self._plays_cache.get(key)  # a longer window may have arrived meanwhile
+        if plays is not None and (cached is None or since < cached[0]):
+            if self._plays_expiry:
+                self._plays_expiry.cancel()
+            self._plays_cache = {key: (since, plays)}
+            self._plays_expiry = asyncio.get_running_loop().call_later(
+                _PLAYS_TTL, self._plays_cache.clear
+            )
+        return plays
 
     async def posters(
         self, cache: Dict[str, Optional[bytes]], rows
@@ -548,7 +589,7 @@ class Visualizations(commands.Cog):
         ),
         days: int = nextcord.SlashOption(
             description=f"How many days back (default {_DEFAULT_DAYS})",
-            # A year at most: a chart holds every play in its window for minutes.
+            # A year at most: every play in the window is kept in memory for minutes.
             required=False,
             min_value=1,
             max_value=365,
@@ -655,7 +696,7 @@ class ChartMeasureButton(nextcord.ui.Button):
 
 class ChartView(LoggedView):
     """Controls under a public /plex chart: which chart, whose plays, window, plays vs watch time.
-    Anyone can use them. Everyone's plays are fetched only for a window longer than any so far."""
+    Anyone can use them."""
 
     def __init__(
         self, cog: Visualizations, person: Optional[dict], days: int, timeout: float = 600
@@ -664,8 +705,7 @@ class ChartView(LoggedView):
         self.cog, self.kind, self.days, self.measure = cog, "media", days, PLAY_COUNT
         self.person = person
         self.viewer: Optional[str] = plex_username(person) if person else None
-        self.plays: Optional[List[Play]] = None  # everyone's, in the window shown
-        self.longest: Optional[Tuple[int, List[Play]]] = None  # the longest window fetched, its plays
+        self.plays: Optional[List[Play]] = None  # everyone's, in the window shown; only while drawing
         self.poster_cache: Dict[str, Optional[bytes]] = {}
         self.library: Optional[List[Tuple[date, str]]] = None
         self._lock = asyncio.Lock()
@@ -692,14 +732,9 @@ class ChartView(LoggedView):
                 if self.library is None:
                     return None
         else:
-            tautulli = self.cog.tautulli
-            if self.longest is None or self.longest[0] < self.days:
-                plays = await play_history.plays(tautulli, self.days)
-                if plays is None:
-                    return None
-                self.longest = (self.days, plays)
-            since = await play_history.window_start(tautulli, self.days)
-            self.plays = [play for play in self.longest[1] if play[0] >= since]
+            self.plays = await self.cog.plays(self.days)
+            if self.plays is None:
+                return None
         self.clear_items()
         self.add_item(ChartKindSelect(self.kind))
         if self.kind not in ("users", "library"):
@@ -709,14 +744,16 @@ class ChartView(LoggedView):
         if self.kind != "library":
             for measure in (PLAY_COUNT, WATCH_TIME):
                 self.add_item(ChartMeasureButton(measure, self))
-        return await self.cog.chart_reply(self)
+        reply = await self.cog.chart_reply(self)
+        self.plays = None  # an open chart would keep them in memory after the cog's copy expires
+        return reply
 
     async def update(self, interaction: nextcord.Interaction, **changes) -> None:
         """Apply a click's changes (kind, days, viewer, measure) and redraw."""
         await interaction.response.defer()
         self.message = interaction.message  # bot-token handle; the command's webhook expires
         async with self._lock:
-            before = (self.kind, self.days, self.viewer, self.measure, self.plays)
+            before = (self.kind, self.days, self.viewer, self.measure)
             self.kind = changes.get("kind", self.kind)
             self.measure = changes.get("measure", self.measure)
             self.days = changes.get("days", self.days)
@@ -728,7 +765,7 @@ class ChartView(LoggedView):
                 self.viewer = changes["viewer"]
             reply = await self.render()
             if reply is None:
-                self.kind, self.days, self.viewer, self.measure, self.plays = before
+                self.kind, self.days, self.viewer, self.measure = before
                 await service_down("Tautulli").send(interaction, ephemeral=True)
                 return
             await reply.edit(interaction)

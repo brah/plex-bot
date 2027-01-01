@@ -13,6 +13,7 @@ from PIL import Image
 
 from plexbot import plays as play_history
 from plexbot import utilities
+from plexbot.cogs import visualizations
 from plexbot.cogs.visualizations import (
     WATCH_TIME,
     Visualizations,
@@ -659,6 +660,133 @@ class TestChartView:
         assert "Couldn't reach **Tautulli**" in sent["embeds"][0].description
         # The failed 1-year click didn't stick: the message still showed 30 days.
         assert recorder.last("edit_original_message")["embeds"][0].description.startswith("-# Last 30 days")
+
+
+class TestSharedPlays:
+    def _tautulli(self):
+        tautulli = FakeTautulli([])
+        tautulli.history = _history(("alice", 2, "episode"), ("bob", 14 * 24, "movie"))
+        return tautulli
+
+    def test_open_charts_share_one_fetch_and_keep_no_plays(self, monkeypatch):
+        recorder = Recorder(monkeypatch)
+        tautulli = self._tautulli()
+
+        async def run(bot, cog):
+            for days in (365, 30, 7):
+                await _open(bot, cog, days=days)
+            return [kwargs for kind, kwargs in recorder.calls if kind == "followup"]
+
+        sent = _run(run, tautulli)
+        assert len(tautulli.history_calls) == 1
+        headers = [kwargs["embeds"][0].description.split("\n")[0] for kwargs in sent]
+        assert headers == [
+            "-# Last 365 days · 2 plays", "-# Last 30 days · 2 plays", "-# Last 7 days · 1 play"]
+        assert [kwargs["view"].plays for kwargs in sent] == [None, None, None]
+
+    def test_charts_opened_together_share_one_fetch(self, monkeypatch):
+        Recorder(monkeypatch)
+        tautulli = self._tautulli()
+        answer = tautulli.get_history
+
+        async def slow(params=None):
+            await asyncio.sleep(0.01)
+            return await answer(params)
+
+        tautulli.get_history = slow
+
+        async def run(bot, cog):
+            await asyncio.gather(*(_open(bot, cog) for _ in range(3)))
+            return cog._plays_inflight
+
+        assert _run(run, tautulli) == {}
+        assert len(tautulli.history_calls) == 1
+
+    def test_a_shorter_window_arriving_late_doesnt_replace_a_longer_one(self):
+        tautulli = self._tautulli()
+        answer = tautulli.get_history
+        year_cached = asyncio.Event()
+
+        async def month_last(params=None):
+            if len(tautulli.history_calls) == 0:
+                tautulli.history_calls.append("month")
+                await year_cached.wait()
+            return await answer(params)
+
+        tautulli.get_history = month_last
+
+        async def run(bot, cog):
+            month = asyncio.create_task(cog.plays(30))
+            await asyncio.sleep(0)
+            await cog.plays(365)
+            year_cached.set()
+            await month
+            fetches = len(tautulli.history_calls)
+            await cog.plays(365)
+            return len(tautulli.history_calls) - fetches
+
+        assert _run(run, tautulli) == 0
+
+    def test_ignoring_someone_hides_them_on_the_next_click(self, monkeypatch):
+        recorder = Recorder(monkeypatch)
+        tautulli = self._tautulli()
+
+        async def run(bot, cog):
+            await _open(bot, cog)
+            view = recorder.last("followup")["view"]
+            utilities.UserMappings._set_mappings([{"plex_username": "bob", "ignore": True}])
+            await _pick(view.children[0], "hours").callback(interaction(bot))
+            return [option.label for option in view.children[1].options]
+
+        assert _run(run, tautulli) == ["Everyone", "Alice"]
+
+    def test_plays_are_dropped_on_expiry_and_a_later_click_reads_them_again(self, monkeypatch):
+        monkeypatch.setattr(visualizations, "_PLAYS_TTL", 0.05)
+        recorder = Recorder(monkeypatch)
+        tautulli = self._tautulli()
+
+        async def run(bot, cog):
+            await _open(bot, cog)
+            view = recorder.last("followup")["view"]
+            await asyncio.sleep(0.1)
+            expired = dict(cog._plays_cache)
+            await _pick(view.children[0], "hours").callback(interaction(bot))
+            return expired
+
+        assert _run(run, tautulli) == {}
+        assert len(tautulli.history_calls) == 2
+        edited = recorder.last("edit_original_message")["embeds"][0]
+        assert edited.description.startswith("-# Last 30 days · 2 plays")
+
+    def test_a_replaced_windows_timer_leaves_the_new_plays_alone(self, monkeypatch):
+        async def run(bot, cog):
+            monkeypatch.setattr(visualizations, "_PLAYS_TTL", 0.05)
+            await cog.plays(30)
+            monkeypatch.setattr(visualizations, "_PLAYS_TTL", 60)
+            await cog.plays(365)
+            await asyncio.sleep(0.1)
+            return len(cog._plays_cache)
+
+        assert _run(run, self._tautulli()) == 1
+
+    def test_unloading_drops_the_plays_and_stops_fetches(self):
+        tautulli = self._tautulli()
+
+        async def run(bot, cog):
+            await cog.plays(30)
+
+            async def hang(params=None):
+                await asyncio.Event().wait()
+
+            tautulli.get_history = hang
+            fetch = asyncio.create_task(cog.plays(365))
+            await asyncio.sleep(0.01)
+            cog.cog_unload()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(fetch, timeout=5)
+            return cog._plays_cache, cog._plays_expiry.cancelled(), cog._plays_inflight
+
+        assert _run(run, tautulli) == ({}, True, {})
 
 
 def test_stats_activity_page_is_drawn_on_first_click(monkeypatch):
