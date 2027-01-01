@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import time
 from datetime import datetime, tzinfo
 from typing import Dict, FrozenSet, List, Optional, Tuple, Union
 
@@ -108,22 +107,25 @@ class Wrapped(commands.Cog):
         self.media_cache: MediaCache = bot.shared_resources.get("media_cache")
         self.users = PlexUsers(bot, self.tautulli)
         # One year at a time: a busy server's year of plays can take over 100 MB.
-        self._year_cache: Dict[_YearKey, Tuple[float, List[Play]]] = {}
+        self._year_cache: Dict[_YearKey, List[Play]] = {}
+        self._year_expiry: Optional[asyncio.TimerHandle] = None
         self._year_inflight: Dict[_YearKey, asyncio.Task] = {}
 
     def cog_unload(self) -> None:
         for task in self._year_inflight.values():
             task.cancel()
+        if self._year_expiry:
+            self._year_expiry.cancel()
+        self._year_cache.clear()
 
     async def _year_plays(
         self, year: int, zone: tzinfo, current_year: int
     ) -> Optional[List[Play]]:
         """Everyone's plays in `year`, cached briefly and coalesced across concurrent callers."""
         key = (year, str(zone), frozenset(ignored_usernames()))
-        ttl = _CURRENT_YEAR_TTL if year >= current_year else _PAST_YEAR_TTL
         cached = self._year_cache.get(key)
-        if cached is not None and time.monotonic() - cached[0] < ttl:
-            return cached[1]
+        if cached is not None:
+            return cached
         inflight = self._year_inflight.get(key)
         if inflight is not None:
             return await asyncio.shield(inflight)
@@ -135,7 +137,13 @@ class Wrapped(commands.Cog):
             if self._year_inflight.get(key) is task:
                 del self._year_inflight[key]
         if plays is not None:
-            self._year_cache = {key: (time.monotonic(), plays)}
+            if self._year_expiry:
+                self._year_expiry.cancel()
+            self._year_cache = {key: plays}
+            self._year_expiry = asyncio.get_running_loop().call_later(
+                _CURRENT_YEAR_TTL if year >= current_year else _PAST_YEAR_TTL,
+                self._year_cache.clear,
+            )
         return plays
 
     @plex.subcommand(description="Someone's year on Plex as a story, with a card to share")

@@ -285,6 +285,32 @@ def test_ignore_changes_apply_at_once_and_only_one_year_is_kept(monkeypatch):
     _run(run, tautulli)
 
 
+def test_a_cached_year_is_dropped_when_it_expires(monkeypatch):
+    from plexbot.cogs import wrapped
+
+    monkeypatch.setattr(wrapped, "_PAST_YEAR_TTL", 0.05)
+
+    async def run(bot, cog):
+        await cog._year_plays(2025, timezone.utc, 2026)
+        await cog._year_plays(2026, timezone.utc, 2026)
+        await asyncio.sleep(0.1)
+        kept = [year for year, *_ in cog._year_cache]  # 2025's timer leaves its replacement alone
+        await cog._year_plays(2025, timezone.utc, 2026)
+        await asyncio.sleep(0.1)
+        return kept, cog._year_cache
+
+    assert _run(run, _tautulli()) == ([2026], {})
+
+
+def test_unloading_drops_the_cached_year_and_its_timer():
+    async def run(bot, cog):
+        await cog._year_plays(2026, timezone.utc, 2026)
+        cog.cog_unload()
+        return cog._year_cache, cog._year_expiry.cancelled()
+
+    assert _run(run, _tautulli()) == ({}, True)
+
+
 @pytest.mark.parametrize("failure", ["error", "hang"])
 def test_avatar_failures_fall_back_to_the_initial(monkeypatch, failure):
     import aiohttp
