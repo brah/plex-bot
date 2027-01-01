@@ -137,6 +137,38 @@ class TestCommand:
         assert sent["ephemeral"] is True
         assert "isn't linked to a Plex account" in sent["embeds"][0].description
 
+    def test_ignored_member_is_refused_without_reading_their_history(self, monkeypatch):
+        recorder = Recorder(monkeypatch)
+        utilities.UserMappings._set_mappings([
+            {"discord_id": "42", "plex_username": "alice"},
+            {"discord_id": "7", "plex_username": "bob", "ignore": True},
+        ])
+        tautulli = _tautulli()
+
+        async def run(bot, cog):
+            bob = interaction(bot, member=member_payload(user_id=7)).user
+            await Recommendations.recommend.callback(cog, interaction(bot), member=bob)
+
+        _run(run, tautulli)
+        assert tautulli.history_calls == []
+        sent = recorder.last("followup")
+        assert sent["ephemeral"] is True
+        assert "<@7>** is hidden from stats" in sent["embeds"][0].description
+
+    @pytest.mark.parametrize("names_self", [False, True])
+    def test_ignored_user_can_still_get_their_own(self, monkeypatch, names_self):
+        recorder = Recorder(monkeypatch)
+        utilities.UserMappings._set_mappings(
+            [{"discord_id": "42", "plex_username": "alice", "ignore": True}]
+        )
+
+        async def run(bot, cog):
+            member = interaction(bot).user if names_self else None
+            await Recommendations.recommend.callback(cog, interaction(bot), member=member)
+
+        _run(run, _tautulli())
+        assert recorder.last("followup")["embeds"][0].title == "🍿 Recommendations"
+
     def test_no_history(self, monkeypatch):
         recorder = Recorder(monkeypatch)
         tautulli = _tautulli()

@@ -193,6 +193,12 @@ class Recommendations(commands.Cog):
                 hint="An admin can link Discord and Plex accounts.",
             ).send(interaction, ephemeral=True, replace_placeholder=True)
             return
+        if mapping.get("ignore") and member.id != interaction.user.id:
+            await error_state(
+                ErrorKind.INPUT,
+                f"**{name}** is hidden from stats, so you can't get recommendations for them.",
+            ).send(interaction, ephemeral=True, replace_placeholder=True)
+            return
 
         # Every play, not just the latest page: anything left out could be recommended as unwatched.
         history = await self.tautulli.get_history_rows(
