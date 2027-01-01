@@ -9,10 +9,14 @@ venv/
 # The bot's local state. Every JSON file (config.json, map.json, the media cache) can hold
 # secrets or user data, so all are ignored except the config template.
 *.json
+*.json.*
 !config.example.json
 cache/
 *.log
-.env
+*.log.*
+*.env
+.env.*
+!.env.example
 
 # Editors
 .idea/

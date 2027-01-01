@@ -3,11 +3,13 @@ config.json
 map.json
 top_roles.json
 cache/
-.env
 .env.*
 *.log
 **/config.json
+**/*.json.*
 **/*.log
+**/*.log.*
+**/*.env
 
 # Virtualenv & VCS
 venv/
