@@ -219,8 +219,11 @@ def test_ids_of_the_wrong_type_are_ignored_by_name(monkeypatch, tmp_path, caplog
     assert "discord.admin_ids" in caplog.text
 
 
-@pytest.mark.parametrize("ids, expected", [(42, True), ("42", True), (True, False), (None, False)])
-def test_listed_takes_a_single_id(ids, expected):
+@pytest.mark.parametrize(
+    "ids, expected",
+    [(42, True), ("42", True), ((7, "42"), True), ({7, 42}, True), (True, False), (None, False)],
+)
+def test_listed_takes_a_single_id_or_any_collection(ids, expected):
     from plexbot.slash_commands import listed
 
     # User 1 would match True, and user 4 a digit of "42".

@@ -15,6 +15,8 @@ the cog whose class defines it::
         async def thing(self, interaction: nextcord.Interaction): ...
 """
 
+from collections.abc import Iterable
+
 import nextcord
 from nextcord.ext import commands
 
@@ -22,9 +24,11 @@ from plexbot.config import config
 
 
 def listed(user, ids) -> bool:
-    """Whether the user, or one of their roles, is in a list of Discord IDs (ints or digit strings),
-    or is the single ID given instead of a list."""
-    if not isinstance(ids, list):
+    """Whether the user, or one of their roles, is in some Discord IDs (ints or digit strings), or is
+    the single ID given instead."""
+    if ids is None:
+        return False
+    if isinstance(ids, (str, bytes)) or not isinstance(ids, Iterable):
         ids = [ids]
     wanted = {int(raw) for raw in ids if str(raw).strip().isdigit()}
     return user.id in wanted or any(role.id in wanted for role in getattr(user, "roles", []))
