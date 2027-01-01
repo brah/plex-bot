@@ -5,6 +5,21 @@ What changed in each release, newest first. Releases are also on
 
 ## Unreleased
 
+### Bug fixes
+
+- `/plex recommend` no longer shows the favourite genres of someone hidden with `/plexadmin ignore`, unless they run it themselves.
+- A multi-line message sent when stopping a stream can no longer add fake entries to `/plexadmin logs`.
+- The bot no longer stops responding while `/plex hot` counts a long play history.
+- `/plex wrapped` no longer holds on to memory after its saved year expires.
+- `/plexadmin` commands and `/plex help` no longer fail when `discord.admin_ids` or `discord.stream_manager_ids` is a single ID without brackets.
+- Typing a user's name no longer sends Tautulli a request per keystroke while it's down.
+
+### Changes
+
+- PlexBot no longer starts when `discord.server_id` isn't a number; fix it, or leave it blank to register commands globally.
+- Several open `/plex chart` messages now share one copy of the play history instead of keeping a copy each.
+- Backups of your settings, rotated logs and `.env` files are excluded from Docker images you build yourself.
+
 ## 1.7.1 - 2026-12-22
 
 ### Bug fixes
