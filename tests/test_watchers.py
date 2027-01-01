@@ -8,6 +8,7 @@ from typing import ClassVar
 import aiohttp
 import nextcord
 import pytest
+from fakes import MOVIE_PLAYING, FakeTautulli, build_bot
 
 from plexbot.cogs.server_commands import _can_manage_streams, _session_choices, _session_label
 from plexbot.errors import invoked_command_path, slash_equivalent
@@ -275,6 +276,19 @@ class TestTerminateSession:
     def test_includes_message(self):
         _, captured = self._call(session_id="abc", message="Bye")
         assert captured["params"] == {"message": "Bye", "session_id": "abc"}
+
+
+def test_a_multiline_stop_message_stays_on_one_log_line(caplog):
+    caplog.set_level(logging.INFO, logger="plexbot.server_commands")
+
+    async def run():
+        _bot, cog = build_bot(FakeTautulli([MOVIE_PLAYING]))
+        await cog.stop_stream("admin", "abc", "Bye\n2026-01-01 00:00:00 ERROR forged")
+
+    asyncio.run(run())
+    [line] = [r.getMessage() for r in caplog.records if "stopped stream abc" in r.getMessage()]
+    assert "forged" in line
+    assert "\n" not in line
 
 
 def test_history_rows_pages_until_a_short_page():

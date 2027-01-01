@@ -682,7 +682,7 @@ class ServerCommands(commands.Cog):
             session_id=session_id, message=message or None
         )
         if status == 200:
-            note = f" with message: {message}" if message else ""
+            note = f" with message: {message!r}" if message else ""
             logger.info(f"{actor} stopped stream {session_id} ({label}){note}")
             return (
                 True,
