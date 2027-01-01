@@ -34,6 +34,19 @@ def parse_colour(value: Any) -> Optional[int]:
     return None
 
 
+def parse_server_id(value: Any) -> Optional[int]:
+    """discord.server_id as a number; None when blank. Raises ValueError, naming the setting."""
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return None
+    if not (text.isascii() and text.isdigit() and int(text)):
+        raise ValueError(
+            f"discord.server_id ({env_name('discord', 'server_id')}) must be your Discord server's "
+            f"numeric ID, or blank to register commands globally, but it's {value!r}"
+        )
+    return int(text)
+
+
 class ConfigSection:
     """A section of configuration values: key -> (default, description, required)."""
 
@@ -104,6 +117,12 @@ class Config:
             logger.error(f"Missing required configuration: {', '.join(missing_required)}")
             return False
 
+        try:
+            parse_server_id(self.get("discord", "server_id"))
+        except ValueError as error:
+            logger.error(error)
+            return False
+
         self._initialized = True
         return True
 
@@ -121,6 +140,15 @@ class Config:
                         logger.error(
                             f"Ignoring {section_name}.{key} in {config_file}: "
                             f"{raw!r} isn't a valid 24-bit colour"
+                        )
+                    continue
+                if isinstance(default, list) and isinstance(raw, (int, float, dict)):
+                    if type(raw) is int:  # not a bool
+                        values[key] = [raw]
+                    else:
+                        del values[key]
+                        logger.error(
+                            f"Ignoring {section_name}.{key} in {config_file}: {raw!r} isn't a valid list"
                         )
                     continue
                 if not isinstance(raw, str) or isinstance(default, str):

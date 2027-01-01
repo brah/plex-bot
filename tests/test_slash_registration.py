@@ -11,8 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import nextcord
+import pytest
 from nextcord.ext import commands
 
+from plexbot import bot as bot_module
 from plexbot.bot import PlexBot, cog_names, install_slash_groups
 from plexbot.cogs.server_commands import ServerCommands
 
@@ -71,3 +73,30 @@ def test_cog_names_import_as_extensions():
     assert len(names) == len(list(cogs_dir.glob("*.py")))
     for name in names:
         assert callable(importlib.import_module(name).setup), name
+
+
+def _rollout(monkeypatch, server_id):
+    """The default_guild_ids of each bot main() runs with this discord.server_id."""
+    started = []
+
+    def run(self, token):
+        started.append(self.default_guild_ids)
+        self.loop.close()
+
+    monkeypatch.setattr(bot_module, "configure_logging", lambda: None)
+    monkeypatch.setattr(bot_module.config, "initialize", lambda: True)
+    monkeypatch.setattr(bot_module.config, "_user_config", {"discord": {"server_id": server_id}})
+    monkeypatch.setattr(PlexBot, "run", run)
+    bot_module.main()
+    return started
+
+
+@pytest.mark.parametrize("server_id, guild_ids", [("", []), ("123456", [123456]), (123456, [123456])])
+def test_commands_register_to_the_server_or_globally_when_blank(monkeypatch, server_id, guild_ids):
+    assert _rollout(monkeypatch, server_id) == [guild_ids]
+
+
+@pytest.mark.parametrize("server_id", ["your-discord-server-id", True, False])
+def test_an_invalid_server_id_never_registers_globally(monkeypatch, caplog, server_id):
+    assert _rollout(monkeypatch, server_id) == []
+    assert "discord.server_id" in caplog.text

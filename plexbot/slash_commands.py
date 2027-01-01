@@ -22,8 +22,11 @@ from plexbot.config import config
 
 
 def listed(user, ids) -> bool:
-    """Whether the user, or one of their roles, is in a list of Discord IDs (ints or digit strings)."""
-    wanted = {int(raw) for raw in ids or [] if str(raw).strip().isdigit()}
+    """Whether the user, or one of their roles, is in a list of Discord IDs (ints or digit strings),
+    or is the single ID given instead of a list."""
+    if not isinstance(ids, list):
+        ids = [ids]
+    wanted = {int(raw) for raw in ids if str(raw).strip().isdigit()}
     return user.id in wanted or any(role.id in wanted for role in getattr(user, "roles", []))
 
 

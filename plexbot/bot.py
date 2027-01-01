@@ -10,7 +10,7 @@ from pathlib import Path
 import nextcord
 from nextcord.ext import commands
 
-from plexbot.config import config
+from plexbot.config import config, parse_server_id
 from plexbot.errors import ErrorHandler
 from plexbot.media_cache import MediaCache
 from plexbot.slash_commands import SlashGroups, admin_check
@@ -241,9 +241,13 @@ def main():
 
     # Register slash commands to the configured server: guild commands update
     # instantly, whereas global ones can take up to an hour to appear.
-    server_id = str(config.get("discord", "server_id") or "").strip()
-    if server_id.isdigit():
-        guild_ids = [int(server_id)]
+    try:
+        server_id = parse_server_id(config.get("discord", "server_id"))
+    except ValueError as error:
+        logger.error(error)
+        return
+    if server_id:
+        guild_ids = [server_id]
         logger.info(f"Slash commands will register to server {server_id}.")
     else:
         guild_ids = None

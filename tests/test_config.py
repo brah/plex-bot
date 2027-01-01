@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -140,3 +141,89 @@ def test_blank_required_value_in_the_file_is_missing(monkeypatch, tmp_path, capl
     )
     assert not cfg.initialize(str(path))
     assert "tautulli.apikey (PLEXBOT_TAUTULLI_APIKEY)" in caplog.text
+
+
+def _with_discord(monkeypatch, tmp_path, **discord):
+    """(config, config.json's path) for a working config.json with these discord settings."""
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "core": {"token": "t"},
+                "tautulli": {"ip": "h:8181", "apikey": "k"},
+                "discord": discord,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return fresh_config(monkeypatch), str(path)
+
+
+@pytest.mark.parametrize(
+    "server_id", ["your-discord-server-id", "12 34", "-5", "²", "0", 0, -5, 1.5, True, False, [123]]
+)
+def test_an_invalid_server_id_is_refused_by_name(monkeypatch, tmp_path, caplog, server_id):
+    cfg, path = _with_discord(monkeypatch, tmp_path, server_id=server_id)
+    assert not cfg.initialize(path)
+    assert "discord.server_id (PLEXBOT_DISCORD_SERVER_ID)" in caplog.text
+    assert repr(server_id) in caplog.text
+
+
+def test_an_invalid_server_id_in_the_environment_is_refused(monkeypatch, tmp_path, caplog):
+    cfg, path = _with_discord(monkeypatch, tmp_path, server_id="123456")
+    monkeypatch.setenv("PLEXBOT_DISCORD_SERVER_ID", "your-discord-server-id")
+    assert not cfg.initialize(path)
+    assert "PLEXBOT_DISCORD_SERVER_ID" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "discord, expected",
+    [
+        ({}, None),
+        ({"server_id": ""}, None),
+        ({"server_id": "  "}, None),
+        ({"server_id": None}, None),
+        ({"server_id": "123456"}, 123456),
+        ({"server_id": " 123456 "}, 123456),
+        ({"server_id": 123456}, 123456),
+    ],
+)
+def test_a_blank_or_numeric_server_id_starts(monkeypatch, tmp_path, discord, expected):
+    from plexbot.config import parse_server_id
+
+    cfg, path = _with_discord(monkeypatch, tmp_path, **discord)
+    assert cfg.initialize(path)
+    assert parse_server_id(cfg.get("discord", "server_id")) == expected
+
+
+@pytest.mark.parametrize("key", ["admin_ids", "stream_manager_ids"])
+@pytest.mark.parametrize("ids", [42, "42", "7, 42", [42], ["42"]])
+def test_ids_without_brackets_are_read_as_a_list(monkeypatch, tmp_path, key, ids):
+    from plexbot import slash_commands
+
+    cfg, path = _with_discord(monkeypatch, tmp_path, **{key: ids})
+    monkeypatch.setattr(slash_commands, "config", cfg)
+    assert cfg.initialize(path)
+    member, stranger = SimpleNamespace(id=42), SimpleNamespace(id=4)
+    assert slash_commands.listed(member, cfg.get("discord", key))
+    assert not slash_commands.listed(stranger, cfg.get("discord", key))
+    assert slash_commands.is_admin(member, None) is (key == "admin_ids")
+    assert not slash_commands.is_admin(stranger, None)
+
+
+@pytest.mark.parametrize("ids", [True, 4.2, {"id": 42}])
+def test_ids_of_the_wrong_type_are_ignored_by_name(monkeypatch, tmp_path, caplog, ids):
+    cfg, path = _with_discord(monkeypatch, tmp_path, admin_ids=ids)
+    assert cfg.initialize(path)
+    assert cfg.get("discord", "admin_ids") == []
+    assert "discord.admin_ids" in caplog.text
+
+
+@pytest.mark.parametrize("ids, expected", [(42, True), ("42", True), (True, False), (None, False)])
+def test_listed_takes_a_single_id(ids, expected):
+    from plexbot.slash_commands import listed
+
+    # User 1 would match True, and user 4 a digit of "42".
+    assert listed(SimpleNamespace(id=42), ids) is expected
+    assert not listed(SimpleNamespace(id=1), ids)
+    assert not listed(SimpleNamespace(id=4), ids)
