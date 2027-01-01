@@ -1,5 +1,6 @@
 """The server's Plex users, for commands with a `user` option (/plex history, /plex chart ...)."""
 
+import asyncio
 import time
 from typing import Optional
 
@@ -13,6 +14,7 @@ from plexbot.ui.theme import Limits
 from plexbot.utilities import ignored_usernames, viewer_name
 
 _TTL = 300  # autocomplete asks on every keystroke; the user list rarely changes
+_RETRY_FAILED = 30  # seconds after Tautulli failed before autocomplete asks it again
 
 
 class PlexUsers:
@@ -22,22 +24,35 @@ class PlexUsers:
         self.bot = bot
         self.tautulli = tautulli
         self._cache: tuple = (0.0, [])  # (fetched at, users)
+        self._failed_at: Optional[float] = None
+        self._autocomplete_lock = asyncio.Lock()
 
-    async def everyone(self) -> Optional[list]:
-        """Every Plex user Tautulli knows, ignored ones included; None when Tautulli didn't answer."""
+    async def everyone(self, *, for_autocomplete: bool = False) -> Optional[list]:
+        """Every Plex user Tautulli knows, ignored ones included; None when Tautulli didn't answer.
+
+        for_autocomplete doesn't ask Tautulli for 30 seconds after it failed.
+        """
+        if for_autocomplete:
+            async with self._autocomplete_lock:  # keystrokes sent during a slow request share its answer
+                failed_at = self._failed_at
+                if failed_at is not None and time.monotonic() - failed_at < _RETRY_FAILED:
+                    return None
+                return await self.everyone()
         fetched, users = self._cache
         if users and time.monotonic() - fetched < _TTL:
             return users
         response = await self.tautulli.get_users()
         if not Tautulli.check_response(response):
+            self._failed_at = time.monotonic()
             return None
+        self._failed_at = None
         users = [row for row in Tautulli.get_response_data(response, []) or [] if row.get("username")]
         self._cache = (time.monotonic(), users)
         return users
 
-    async def all(self) -> Optional[list]:
+    async def all(self, *, for_autocomplete: bool = False) -> Optional[list]:
         """Every user who isn't ignored (applied on each call, so an ignore takes effect at once)."""
-        users = await self.everyone()
+        users = await self.everyone(for_autocomplete=for_autocomplete)
         if users is None:
             return None
         ignored = ignored_usernames()
@@ -67,7 +82,8 @@ class PlexUsers:
 
     async def choices(self, typed: str) -> dict:
         """Autocomplete choices: {label: username}."""
-        entries = [(self.label(row), row["username"]) for row in await self.all() or []]
+        users = await self.all(for_autocomplete=True) or []
+        entries = [(self.label(row), row["username"]) for row in users]
         matched = prefix_matches(entries, typed, key=lambda pair: f"{pair[0]} {pair[1]}")
         return unique_choices(matched, limit=Limits.SELECT_OPTIONS, label_limit=Limits.SELECT_LABEL)
 
