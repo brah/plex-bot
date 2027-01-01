@@ -542,6 +542,19 @@ class TestCommands:
         assert embed.author.name == "Alice"
         assert embed.description.startswith("🎬 **Heat** · <t:")  # leads with the title, not the user
 
+    def test_history_for_everyone_hides_ignored_users(self, monkeypatch):
+        recorder = Recorder(monkeypatch)
+        tautulli = FakeTautulli([])
+        tautulli.history = [
+            _play("mallory", "Alien", key="m1", media_type="movie"),
+            _play("alice", "Heat", key="m2", media_type="movie"),
+        ]
+        _run(lambda bot, cog: PlexStats.history.callback(cog, interaction(bot), user=None), tautulli)
+        embed = recorder.last("followup")["embeds"][0]
+        assert "Heat" in embed.description
+        assert "Alien" not in embed.description
+        assert embed.footer.text == "Last 1 play on the server"
+
     def test_history_unknown_or_ignored_user_is_private(self, monkeypatch):
         recorder = Recorder(monkeypatch)
         tautulli = FakeTautulli([])
