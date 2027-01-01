@@ -914,7 +914,14 @@ class PlexStats(commands.Cog):
         if Tautulli.check_response(recent_r):
             added = (Tautulli.get_response_data(recent_r, {}) or {}).get("recently_added") or []
             recent = [item for item in added if to_int(item.get("added_at")) >= cutoff]
-        summary = hot_summary(plays, recent, days=days, name=self._mention)
+        # Names come from Discord's cache and map.json, which only the event loop's thread may read.
+        mentions = {
+            username: self._mention(row)
+            for username, row in {plex_username(row): row for _started, row in plays}.items()
+        }
+        summary = await asyncio.to_thread(
+            hot_summary, plays, recent, days=days, name=lambda row: mentions[plex_username(row)]
+        )
         strip = await _poster_strip(self.tautulli, summary["posters"])
         await Reply([hot_card(summary, days=days, strip=strip)], [strip] if strip else []).send(
             interaction

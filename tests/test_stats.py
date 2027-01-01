@@ -1,6 +1,7 @@
 """/plex top, stats, history and hot: renderers and commands against fakes."""
 
 import asyncio
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -604,6 +605,39 @@ class TestCommands:
         _run_hot(tautulli)
         desc = recorder.last("followup")["embeds"][0].description
         assert "Nobody's watched anything in the last 7 days." in desc
+
+    def test_hot_counts_off_the_event_loop_but_reads_discord_on_it(self, monkeypatch):
+        recorder = Recorder(monkeypatch)
+        threads = {"summary": set(), "discord": set()}
+
+        def member(bot, username):
+            threads["discord"].add(threading.current_thread())
+            return ALICE_ON_DISCORD if username == "alice" else None
+
+        def counted(*args, **kwargs):
+            threads["summary"].add(threading.current_thread())
+            summaries.append(hot_summary(*args, **kwargs))
+            return summaries[-1]
+
+        summaries = []
+        monkeypatch.setattr(utilities, "mapped_discord_user", member)
+        monkeypatch.setattr(plex_stats, "hot_summary", counted)
+        tautulli = FakeTautulli([])
+        tautulli.history = [
+            *(_play("alice", f"Ep {i}", show="Severance", key=f"s{i}") for i in range(6)),
+            _play("_bob_", "Heat", key="m1", media_type="movie"),
+        ]
+        _run_hot(tautulli)
+        assert threads["discord"] == {threading.current_thread()}
+        assert threading.current_thread() not in threads["summary"]
+        on_the_loop = hot_summary(
+            _plays(tautulli.history), [], days=7, name=lambda row: utilities.viewer_mention(None, row)
+        )
+        assert summaries == [on_the_loop]
+        fields = {f.name: f.value for f in recorder.last("followup")["embeds"][0].fields}
+        assert fields["🏃 Most active"] == (
+            "🥇 **<@42>** · 6 plays · 1 title\n🥈 **\\_Bob\\_** · 1 play · 1 title"
+        )
 
     def test_hot_counts_the_same_days_as_chart(self, monkeypatch):
         recorder = Recorder(monkeypatch)
