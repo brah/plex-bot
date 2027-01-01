@@ -420,3 +420,40 @@ def test_an_update_adds_tmdb_ids_the_startup_refresh_missed(tmp_path):
     cache = _stale_cache(tautulli, tmp_path, [_old_item("1", "Spirited Away")])
     assert asyncio.run(cache.update_cache()) is True
     assert cache.media_items["1"]["tmdb_id"] == 129
+
+
+def test_unexpected_errors_are_logged_with_their_traceback(tmp_path, monkeypatch, caplog):
+    async def broken(*args, **kwargs):
+        raise KeyError("section_type")
+
+    def logged_traceback(message):
+        record = next(r for r in caplog.records if message in r.getMessage())
+        return record.exc_info is not None and isinstance(record.exc_info[1], KeyError)
+
+    tautulli = LibraryTautulli({"1": "Movie"})
+    cache = _stale_cache(tautulli, tmp_path, [])
+
+    monkeypatch.setattr(tautulli, "get_metadata", broken)
+    assert asyncio.run(cache._fetch_item_metadata("1")) is None
+    assert logged_traceback("Exception while fetching metadata for 1")
+
+    monkeypatch.setattr(tautulli, "get_library_media_rows", broken)
+    assert asyncio.run(cache._process_library(tautulli.libraries[0])) is None
+    assert logged_traceback("Error processing library Movies")
+
+    monkeypatch.setattr(tautulli, "get_libraries", broken)
+    assert asyncio.run(cache.update_cache()) is False
+    assert logged_traceback("Failed to update media cache")
+
+
+def test_cache_file_errors_are_logged_with_their_traceback(tmp_path, caplog):
+    path = tmp_path / "cache.json"
+    path.write_text("{}", encoding="utf-8")
+    asyncio.run(MediaCache(LibraryTautulli({}), cache_file_path=str(path)).load_cache_from_disk())
+    asyncio.run(
+        MediaCache(LibraryTautulli({}), cache_file_path=str(path / "under-a-file.json"))
+        ._write_items_to_disk([_item("1", "Movie")])
+    )
+    failures = [r for r in caplog.records if "media cache" in r.getMessage()]
+    assert ["load" in r.getMessage() for r in failures] == [True, False]
+    assert all(r.exc_info for r in failures)

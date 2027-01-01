@@ -177,7 +177,7 @@ class MediaCache:
                     return True
                 logger.warning("No media items found during update")
             except Exception as e:
-                logger.error(f"Failed to update media cache: {e}")
+                logger.exception(f"Failed to update media cache: {e}")
             finally:
                 self._updating = None
             self._failed_at = time.monotonic()
@@ -234,7 +234,7 @@ class MediaCache:
                 f"Media cache loaded from {self.cache_file_path} with {len(self.media_items)} items"
             )
         except Exception as e:
-            logger.error(f"Failed to load media cache from disk: {e}")
+            logger.exception(f"Failed to load media cache from disk: {e}")
             self.media_items = {}
 
     @staticmethod
@@ -260,7 +260,7 @@ class MediaCache:
             await asyncio.to_thread(self._save_json, data)
             logger.info(f"Media cache saved to {self.cache_file_path}")
         except Exception as e:
-            logger.error(f"Failed to save media cache to disk: {e}")
+            logger.exception(f"Failed to save media cache to disk: {e}")
 
     def _save_json(self, data: dict) -> None:
         write_safely(self.cache_file_path, json.dumps(data, ensure_ascii=False))
@@ -392,7 +392,7 @@ class MediaCache:
             return library_items
 
         except Exception as e:
-            logger.error(f"Error processing library {library.get('section_name', 'unknown')}: {e}")
+            logger.exception(f"Error processing library {library.get('section_name', 'unknown')}: {e}")
             return None
 
     @staticmethod
@@ -490,7 +490,7 @@ class MediaCache:
                     }
                 return {}
             except Exception as e:
-                logger.error(f"Exception while fetching metadata for {rating_key}: {e}")
+                logger.exception(f"Exception while fetching metadata for {rating_key}: {e}")
                 return None
 
     async def _get_libraries(self) -> List[Dict]:
