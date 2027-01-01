@@ -214,13 +214,15 @@ class TestButtons:
         assert edits[1]["embeds"][0].title == "🍿 Recommendations"
         assert view.back_button.disabled is True
 
-    def test_others_get_a_private_hint(self, monkeypatch):
+    @pytest.mark.parametrize("label", ["2", "Back to list"])
+    def test_others_get_a_private_hint(self, monkeypatch, label):
         recorder = Recorder(monkeypatch)
 
         async def run(bot, cog):
             view = self._view(bot, cog)
+            button = next(item for item in view.children if item.label == label)
             bot._connection.parse_interaction_create(
-                component_payload(view.children[1].custom_id, member=member_payload(user_id=7)))
+                component_payload(button.custom_id, member=member_payload(user_id=7)))
             await settle()
 
         _run(run, _tautulli())

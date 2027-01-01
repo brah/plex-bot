@@ -13,13 +13,19 @@ from fakes import (
     Recorder,
     build_bot,
     component_payload,
+    interaction,
     many_sessions,
     member_payload,
     patch_images,
     settle,
 )
 
-from plexbot.cogs.server_commands import StreamDetailsSelect, StreamDetailView, WatchersView
+from plexbot.cogs.server_commands import (
+    ServerCommands,
+    StreamDetailsSelect,
+    StreamDetailView,
+    WatchersView,
+)
 
 
 def _store(bot, view):
@@ -269,9 +275,41 @@ def test_stream_managers_get_stop_button(monkeypatch):
     assert any(getattr(c, "label", None) == "Stop this stream" for c in detail_view.children)
 
 
-def test_stop_suggestions_only_for_stream_managers(monkeypatch):
-    from fakes import interaction
+def test_stop_button_refuses_someone_who_is_no_longer_a_manager(monkeypatch):
+    recorder = Recorder(monkeypatch)
 
+    async def run():
+        bot, cog = build_bot(FakeTautulli([MOVIE_PLAYING]))
+        view = StreamDetailView(
+            cog, "abc", "Alice — The Matrix", WatchersView(cog, [MOVIE_PLAYING]), can_stop=True
+        )
+        _store(bot, view)
+        _click(bot, view.stop_button)
+        await settle()
+
+    asyncio.run(run())
+    assert recorder.kinds() == ["send_message"]
+    sent = recorder.last("send_message")
+    assert sent["ephemeral"] is True
+    assert "Only stream managers can stop streams." in sent["embeds"][0].description
+
+
+def test_stop_option_refuses_non_managers(monkeypatch):
+    recorder = Recorder(monkeypatch)
+    tautulli = FakeTautulli([MOVIE_PLAYING])
+
+    async def run():
+        bot, cog = build_bot(tautulli)
+        await ServerCommands.watchers.callback(cog, interaction(bot), stop="abc", message=None)
+
+    asyncio.run(run())
+    assert tautulli.terminated == []
+    sent = recorder.last("send_message")
+    assert sent["ephemeral"] is True
+    assert "Only stream managers can stop streams." in sent["embeds"][0].description
+
+
+def test_stop_suggestions_only_for_stream_managers(monkeypatch):
     import plexbot.cogs.server_commands as server_commands
 
     sent = []
