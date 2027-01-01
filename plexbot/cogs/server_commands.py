@@ -406,7 +406,7 @@ class ServerCommands(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
+        self.tautulli: Tautulli = bot.shared_resources.tautulli
         self._section_sizes: dict[str, tuple[float, int]] = {}  # section_id -> (fetched at, bytes)
         self._display_streams = True
         self._streams_text = ""

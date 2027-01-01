@@ -375,7 +375,7 @@ class Visualizations(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
+        self.tautulli: Tautulli = bot.shared_resources.tautulli
         self.users = PlexUsers(bot, self.tautulli)
         # The longest window fetched, and its start. One at a time: 100,000 plays take over 100 MB.
         self._plays_cache: Dict[_PlaysKey, Tuple[datetime, List[Play]]] = {}

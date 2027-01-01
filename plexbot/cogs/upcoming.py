@@ -163,11 +163,11 @@ class Upcoming(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.tautulli = bot.shared_resources.get("tautulli")
-        self.tmdb = bot.shared_resources.get("tmdb")
-        self.sonarr = bot.shared_resources.get("sonarr")
-        self.radarr = bot.shared_resources.get("radarr")
-        self.media_cache = bot.shared_resources.get("media_cache")
+        self.tautulli = bot.shared_resources.tautulli
+        self.tmdb = bot.shared_resources.tmdb
+        self.sonarr = bot.shared_resources.sonarr
+        self.radarr = bot.shared_resources.radarr
+        self.media_cache = bot.shared_resources.media_cache
         # TMDB id -> {"status": TMDB's, "next": next_episode_to_air, "fetched": time.monotonic()}
         self.entries: dict = {}
         self._lock = asyncio.Lock()  # concurrent commands share one refresh

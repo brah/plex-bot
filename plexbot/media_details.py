@@ -83,8 +83,8 @@ class MediaDetails:
     def __init__(self, bot, tautulli):
         self.bot = bot
         self.tautulli = tautulli
-        self.tmdb: Optional[TMDB] = bot.shared_resources.get("tmdb")
-        self.media_cache = bot.shared_resources.get("media_cache")
+        self.tmdb: Optional[TMDB] = bot.shared_resources.tmdb
+        self.media_cache = bot.shared_resources.media_cache
 
     def _tmdb_title(self, item: dict) -> tuple:
         """(Plex type, TMDB id, rating key) of the movie or show a card is about; Nones if unknown.

@@ -17,7 +17,7 @@ from fakes import FakeTautulli
 from nextcord.ext import commands
 
 from plexbot import cogs, errors, media_details
-from plexbot.bot import PlexBot
+from plexbot.bot import PlexBot, SharedResources
 from plexbot.cogs.media_commands import MediaCommands, RecentView
 from plexbot.cogs.server_commands import ServerCommands, StreamDetailsSelect, WatchersView
 from plexbot.cogs.utility_commands import HelpEntry, HelpView
@@ -101,7 +101,7 @@ def test_selects_send_a_custom_id():
             intents=nextcord.Intents.default(),
             help_command=None,
         )
-        bot.shared_resources = {"tautulli": FakeTautulli([])}
+        bot.shared_resources = SharedResources(tautulli=FakeTautulli([]))
         help_view = HelpView([HelpEntry("/plex status", "Server health", "watching")])
         watchers_view = WatchersView(object.__new__(ServerCommands), [])
         watchers_view.add_item(StreamDetailsSelect({"Alice - The Matrix": "abc"}))
@@ -111,7 +111,7 @@ def test_selects_send_a_custom_id():
         more_view = errors.LoggedView()
         more_view.add_item(
             MoreLikeThisSelect(
-                MediaDetails(bot, bot.shared_resources["tautulli"]),
+                MediaDetails(bot, bot.shared_resources.tautulli),
                 [{"rating_key": "1", "title": "Heat"}],
             )
         )

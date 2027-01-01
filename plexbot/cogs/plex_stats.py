@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from functools import partial
 from typing import Awaitable, Callable, List, Optional
 
@@ -458,7 +459,17 @@ def _awards(plays, per_user: dict, name: Callable[[dict], str]) -> list:
     return lines
 
 
-def hot_summary(plays, recent_items, *, days: int, name: Callable[[dict], str]) -> dict:
+@dataclass
+class HotSummary:
+    """What /plex hot's card shows."""
+
+    totals: str
+    sections: list[tuple[str, list[str]]]  # (heading, lines)
+    leader: Optional[str]  # movies against TV; None unless both were played
+    posters: list[dict]  # history rows
+
+
+def hot_summary(plays, recent_items, *, days: int, name: Callable[[dict], str]) -> HotSummary:
     """What's been popular: totals, then each section's lines (empty sections are left out).
 
     Only movie and episode plays count: every song is a play, so music would swamp trending,
@@ -580,28 +591,28 @@ def hot_summary(plays, recent_items, *, days: int, name: Callable[[dict], str]) 
             if movies > shows
             else f"TV leads: {plural(shows, 'episode')} to {plural(movies, 'movie')}"
         )
-    return {
-        "totals": join([
+    return HotSummary(
+        totals=join([
             f"**{plural(len(history), 'play')}**",
             plural(len(per_user), "person", "people"),
             plural(len(titles), "title"),
             f"{len(history) / days:.1f} a day",
         ]),
-        "sections": sections,
-        "leader": leader,
-        "posters": [t["row"] for t in trending] or list(history),
-    }
+        sections=sections,
+        leader=leader,
+        posters=[t["row"] for t in trending] or list(history),
+    )
 
 
-def hot_card(summary: dict, *, days: int, strip) -> nextcord.Embed:
-    description = join([f"-# Last {plural(days, 'day')}", summary["totals"]], "\n")
+def hot_card(summary: HotSummary, *, days: int, strip) -> nextcord.Embed:
+    description = join([f"-# Last {plural(days, 'day')}", summary.totals], "\n")
     embed = card(title="🔥 What's hot", description=description, colour=Colour.WARNING)
-    for heading, lines in summary["sections"]:
+    for heading, lines in summary.sections:
         embed.add_field(
             name=heading, value=truncate("\n".join(lines), Limits.FIELD_VALUE), inline=False
         )
-    if summary["leader"]:
-        embed.set_footer(text=summary["leader"])
+    if summary.leader:
+        embed.set_footer(text=summary.leader)
     if strip:
         embed.set_image(url=strip.url)
     return embed
@@ -617,7 +628,7 @@ class PlexStats(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
+        self.tautulli: Tautulli = bot.shared_resources.tautulli
         self.users = PlexUsers(bot, self.tautulli)
         self.move_top_roles.start()  # type: ignore[attr-defined]
 
@@ -922,7 +933,7 @@ class PlexStats(commands.Cog):
         summary = await asyncio.to_thread(
             hot_summary, plays, recent, days=days, name=lambda row: mentions[plex_username(row)]
         )
-        strip = await _poster_strip(self.tautulli, summary["posters"])
+        strip = await _poster_strip(self.tautulli, summary.posters)
         await Reply([hot_card(summary, days=days, strip=strip)], [strip] if strip else []).send(
             interaction
         )

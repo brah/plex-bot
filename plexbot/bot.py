@@ -4,8 +4,10 @@ import asyncio
 import contextlib
 import logging
 import sys
+from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Optional
 
 import nextcord
 from nextcord.ext import commands
@@ -57,31 +59,40 @@ async def check_tautulli(tautulli: Tautulli) -> None:
         logger.error("Tautulli connection test failed. Please check your API key and host settings.")
 
 
-async def initialize_resources():
-    """Initialize shared resources that require async initialization."""
-    resources = {}
+@dataclass
+class SharedResources:
+    """The API clients and library cache every cog shares; None for a service that isn't set up."""
 
+    tautulli: Optional[Tautulli] = None
+    media_cache: Optional[MediaCache] = None
+    tmdb: Optional[TMDB] = None
+    sonarr: Optional[Sonarr] = None
+    radarr: Optional[Radarr] = None
+
+
+async def initialize_resources() -> SharedResources:
+    """Initialize shared resources that require async initialization."""
     logger.info("Initializing Tautulli client...")
     tautulli_ip = config.get("tautulli", "ip")
     tautulli_apikey = config.get("tautulli", "apikey")
     tautulli_https = config.get("tautulli", "use_https")
     # Each client opens its shared HTTP session on its first request.
     tautulli = Tautulli(api_key=tautulli_apikey, tautulli_ip=tautulli_ip, use_https=tautulli_https)
-    resources["tautulli"] = tautulli
+    resources = SharedResources(tautulli=tautulli)
 
     tmdb_api_key = config.get("tmdb", "apikey")
     if tmdb_api_key:
         logger.info("Initializing TMDB client...")
-        resources["tmdb"] = TMDB(api_key=tmdb_api_key)
+        resources.tmdb = TMDB(api_key=tmdb_api_key)
     else:
-        resources["tmdb"] = None
         logger.info("No TMDB API key provided, TMDB features will be disabled.")
 
     for client in (Sonarr, Radarr):
         name = client.__name__.lower()
         url, key = config.get(name, "url"), config.get(name, "apikey")
-        resources[name] = client(url, key) if url and key else None
-        if bool(url) != bool(key):
+        if url and key:
+            setattr(resources, name, client(url, key))
+        elif url or key:
             logger.warning(
                 f"{client.__name__} needs both {name}.url and {name}.apikey; /plex upcoming won't use it."
             )
@@ -93,7 +104,7 @@ async def initialize_resources():
         tautulli, cache_file_path=media_cache_path, update_interval=cache_update_interval
     )
     await media_cache.initialize()
-    resources["media_cache"] = media_cache
+    resources.media_cache = media_cache
 
     return resources
 
@@ -160,10 +171,11 @@ class PlexBot(commands.Bot):
         install_slash_groups(self)
         load_cogs(self)
         self._emoji_task = asyncio.create_task(install_plex_emoji(self))
-        self._tautulli_check = asyncio.create_task(check_tautulli(self.shared_resources["tautulli"]))
+        self._tautulli_check = asyncio.create_task(check_tautulli(self.shared_resources.tautulli))
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self.shared_resources = SharedResources()
         self._shut_down = asyncio.Event()  # set once close() has closed everything
 
     async def start(self, *args, **kwargs) -> None:
@@ -201,9 +213,8 @@ class PlexBot(commands.Bot):
             await super().close()
 
             logger.info("Closing shared resources...")
-            resources = getattr(self, "shared_resources", None) or {}
             for name in ("media_cache", "tautulli", "tmdb", "sonarr", "radarr"):
-                client = resources.get(name)
+                client = getattr(self.shared_resources, name)
                 if client is not None:
                     try:
                         await client.close()

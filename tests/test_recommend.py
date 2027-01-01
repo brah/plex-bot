@@ -243,7 +243,7 @@ def test_stranger_can_use_more_like_this(monkeypatch):
     stranger = member_payload(user_id=7)
 
     async def run(bot, cog):
-        cache = bot.shared_resources["media_cache"]
+        cache = bot.shared_resources.media_cache
         cache.media_items = {**cache.media_items, "4": dict(CACHE["4"], tmdb_id=4)}
         view = TestButtons()._view(bot, cog)
         bot._connection.parse_interaction_create(component_payload(view.children[0].custom_id))

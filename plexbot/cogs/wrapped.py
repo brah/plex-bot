@@ -103,8 +103,8 @@ class Wrapped(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
-        self.media_cache: MediaCache = bot.shared_resources.get("media_cache")
+        self.tautulli: Tautulli = bot.shared_resources.tautulli
+        self.media_cache: MediaCache = bot.shared_resources.media_cache
         self.users = PlexUsers(bot, self.tautulli)
         # One year at a time: a busy server's year of plays can take over 100 MB.
         self._year_cache: Dict[_YearKey, List[Play]] = {}

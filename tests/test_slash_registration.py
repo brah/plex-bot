@@ -15,7 +15,7 @@ import pytest
 from nextcord.ext import commands
 
 from plexbot import bot as bot_module
-from plexbot.bot import PlexBot, cog_names, install_slash_groups
+from plexbot.bot import PlexBot, SharedResources, cog_names, install_slash_groups
 from plexbot.cogs.server_commands import ServerCommands
 
 
@@ -30,7 +30,7 @@ def _build_bot():
         help_command=None,
         default_guild_ids=[123],
     )
-    bot.shared_resources = {"tautulli": SimpleNamespace()}
+    bot.shared_resources = SharedResources(tautulli=SimpleNamespace())
     install_slash_groups(bot)  # before the cogs, as in PlexBot.setup_hook
     cog = ServerCommands(bot)
     cog.status_task.cancel()

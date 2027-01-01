@@ -148,8 +148,8 @@ class Recommendations(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.tautulli: Tautulli = bot.shared_resources.get("tautulli")
-        self.media_cache: MediaCache = bot.shared_resources.get("media_cache")
+        self.tautulli: Tautulli = bot.shared_resources.tautulli
+        self.media_cache: MediaCache = bot.shared_resources.media_cache
         self.details = MediaDetails(bot, self.tautulli)
 
     async def pick(self, history: list) -> tuple:

@@ -166,7 +166,7 @@ class UserManagement(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self.users = PlexUsers(bot, bot.shared_resources.get("tautulli"))
+        self.users = PlexUsers(bot, bot.shared_resources.tautulli)
 
     async def _plex_user(self, interaction: nextcord.Interaction, wanted: str) -> Optional[dict]:
         """The Tautulli user for a plex_user option, or None after sending the private error."""

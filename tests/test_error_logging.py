@@ -7,7 +7,7 @@ import nextcord
 import pytest
 from nextcord.ext import commands
 
-from plexbot.bot import PlexBot
+from plexbot.bot import PlexBot, SharedResources
 from plexbot.errors import LoggedModal, LoggedView
 
 
@@ -241,7 +241,7 @@ def test_a_sigterm_shutdown_closes_the_sessions_before_run_cleans_up(monkeypatch
             closed.append("tautulli")
 
     async def setup_hook(self):
-        self.shared_resources = {"tautulli": Session()}
+        self.shared_resources = SharedResources(tautulli=Session())
 
     async def gateway(self, *args, **kwargs):
         while not self.is_closed():  # the gateway loop ends as soon as close() starts

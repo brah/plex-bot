@@ -434,15 +434,15 @@ class Recorder:
 
 def build_cog_bot(cog_class, tautulli, *, items=None, tmdb=None, sonarr=None, radarr=None):
     """A PlexBot with `cog_class` loaded and any background loops stopped, without connecting."""
-    from plexbot.bot import PlexBot, install_slash_groups
+    from plexbot.bot import PlexBot, SharedResources, install_slash_groups
     from plexbot.media_cache import MediaCache
 
-    resources = {"tautulli": tautulli}
+    resources = SharedResources(tautulli=tautulli, tmdb=tmdb, sonarr=sonarr, radarr=radarr)
     if items is not None:
         cache = MediaCache(tautulli)
         cache.media_items = {str(item["rating_key"]): item for item in items}
         cache.last_updated = datetime.now()
-        resources.update(media_cache=cache, tmdb=tmdb, sonarr=sonarr, radarr=radarr)
+        resources.media_cache = cache
     bot = PlexBot(
         command_prefix=commands.when_mentioned,
         intents=nextcord.Intents.default(),

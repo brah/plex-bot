@@ -180,8 +180,8 @@ class TestHot:
         )
         recent = [{"rating_key": "m1", "title": "Heat", "year": "1995", "media_type": "movie"}]
         summary = hot_summary(_plays(history), recent, days=7, name=name)
-        assert summary["totals"] == "**8 plays** · 2 people · 2 titles · 1.1 a day"
-        sections = dict(summary["sections"])
+        assert summary.totals == "**8 plays** · 2 people · 2 titles · 1.1 a day"
+        sections = dict(summary.sections)
         assert sections["🔥 Trending"] == ["**Severance** · 2 people · 7 plays"]
         assert sections["🆕 New and watched"] == ["🎬 **Heat (1995)** · 1 play"]
         # Six episodes of one show is one title, as in the totals line.
@@ -191,13 +191,13 @@ class TestHot:
         ]
         assert sections["🍿 Binge watchers"] == ["**Alice** binged **Severance** (6 episodes)"]
         assert sections["🧭 First to check out"] == ["**Bob** tried **Heat**"]
-        assert summary["leader"] == "TV leads: 7 episodes to 1 movie"
+        assert summary.leader == "TV leads: 7 episodes to 1 movie"
 
     def test_quiet_week_has_no_empty_sections(self):
         plays = _plays([_play("alice", "Heat", key="m1", media_type="movie")])
         summary = hot_summary(plays, [], days=7, name=name)
-        assert [heading for heading, _ in summary["sections"]] == ["🏃 Most active"]
-        assert summary["leader"] is None
+        assert [heading for heading, _ in summary.sections] == ["🏃 Most active"]
+        assert summary.leader is None
 
     def test_awards(self):
         saturday = int(datetime(2026, 10, 24, tzinfo=timezone.utc).timestamp())
@@ -245,7 +245,7 @@ class TestHot:
             ),
         ]
         summary = hot_summary(_plays(history), [], days=7, name=name)
-        sections = dict(summary["sections"])
+        sections = dict(summary.sections)
         assert sections["🏅 Awards"] == [
             "🔁 Most rewatched · **Alice** watched **Heat (1995)** 2 times",
             "🦉 Night owl · **Alice**, 2 plays after midnight",
