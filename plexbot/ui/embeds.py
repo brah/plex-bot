@@ -43,21 +43,18 @@ class Reply:
     embeds: List[nextcord.Embed]
     attachments: List[Attachment] = field(default_factory=list)
     view: Optional[nextcord.ui.View] = None
-    content: Optional[str] = None
 
     def _send_payload(self) -> dict:
         payload = {"embeds": self.embeds}
         if self.attachments:
             payload["files"] = [attachment.to_file() for attachment in self.attachments]
-        if self.content is not None:
-            payload["content"] = self.content
         if self.view is not None:
             payload["view"] = self.view
         return payload
 
     def edit_payload(self) -> dict:
-        """Keyword arguments for editing a message into this reply (old attachments dropped)."""
-        payload = {"content": self.content, "embeds": self.embeds, "attachments": [], "view": self.view}
+        """Keyword arguments for editing a message into this reply (old text and attachments dropped)."""
+        payload = {"content": None, "embeds": self.embeds, "attachments": [], "view": self.view}
         if self.attachments:
             payload["files"] = [attachment.to_file() for attachment in self.attachments]
         return payload

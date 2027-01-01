@@ -33,8 +33,8 @@ class FakeTautulli:
         self.image = image
         self.calls = []
 
-    async def get_image(self, key, width=300, height=450, fallback=None):
-        self.calls.append((key, width, height, fallback))
+    async def get_image(self, key, width=300, height=450):
+        self.calls.append((key, width, height))
         return await self.image() if callable(self.image) else self.image
 
 
@@ -69,12 +69,7 @@ class TestPlexImage:
         tautulli = FakeTautulli()
         result = asyncio.run(plex_image(tautulli, "/library/1/thumb", filename="p.jpg"))
         assert result == Attachment("p.jpg", b"img")
-        assert tautulli.calls == [("/library/1/thumb", 300, 450, None)]
-
-    def test_explicit_fallback_is_passed_through(self):
-        tautulli = FakeTautulli()
-        asyncio.run(plex_image(tautulli, "/x", filename="p.jpg", fallback="poster"))
-        assert tautulli.calls[0][3] == "poster"
+        assert tautulli.calls == [("/library/1/thumb", 300, 450)]
 
     def test_missing_key_or_failed_fetch_is_none(self):
         tautulli = FakeTautulli(image=None)
@@ -101,7 +96,7 @@ class TestSessionImages:
         tautulli = FakeTautulli(image=b"frame")
         with_index = {"bif_thumb": "/library/parts/9/indexes/sd/60000", "indexes": 1}
         assert asyncio.run(current_frame(tautulli, with_index)).data == b"frame"
-        assert tautulli.calls == [("/library/parts/9/indexes/sd/60000", 640, 360, None)]
+        assert tautulli.calls == [("/library/parts/9/indexes/sd/60000", 640, 360)]
         assert asyncio.run(current_frame(tautulli, {"bif_thumb": "/x", "indexes": 0})) is None
         assert asyncio.run(current_frame(tautulli, {"indexes": 1})) is None
 
@@ -210,15 +205,12 @@ class FakeImageSession:
         return Response()
 
 
-@pytest.mark.parametrize("kwargs, expected", [({"fallback": "poster"}, "poster"), ({}, None)])
-def test_get_image_fallback_param(kwargs, expected):
+def test_get_image_asks_the_image_proxy():
     from plexbot.tautulli_wrapper import Tautulli
 
     tautulli = Tautulli(api_key="key", tautulli_ip="host:8181")
     tautulli.session = FakeImageSession()  # the client's own session, reused for every image
-    assert asyncio.run(tautulli.get_image("/library/x", **kwargs)) == b"jpeg"
+    assert asyncio.run(tautulli.get_image("/library/x")) == b"jpeg"
     (params,) = tautulli.session.requests
     assert params["img"] == "/library/x"
     assert params["cmd"] == "pms_image_proxy"
-    assert params.get("fallback") == expected
-    assert ("fallback" in params) is (expected is not None)

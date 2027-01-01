@@ -356,7 +356,7 @@ async def _resolved(value):
 def patch_images(monkeypatch):
     """Make every Plex image fetch return a tiny valid PNG instead of hitting the network."""
 
-    async def fake_image(self, key, width=300, height=450, fallback=None):
+    async def fake_image(self, key, width=300, height=450):
         return _png() if key else None
 
     monkeypatch.setattr(FakeTautulli, "get_image", fake_image, raising=False)

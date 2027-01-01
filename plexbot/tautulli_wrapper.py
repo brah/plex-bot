@@ -209,12 +209,11 @@ class Tautulli(_HTTPClient):
                 return rows
 
     async def get_image(
-        self, key: Optional[str], width: int = 300, height: int = 450, fallback: Optional[str] = None
+        self, key: Optional[str], width: int = 300, height: int = 450
     ) -> Optional[bytes]:
-        """A Plex image (poster, art, preview frame) through Tautulli's image proxy, or None.
+        """A Plex image (poster, art, preview frame) through Tautulli's image proxy.
 
-        fallback names the stock image Tautulli substitutes when the real one is missing
-        (e.g. "poster"); without it a missing image is None, never a placeholder.
+        A missing or failed image is None, never a placeholder.
         """
         if not key or not key.strip():
             return None
@@ -227,8 +226,6 @@ class Tautulli(_HTTPClient):
             "height": height,
             "img_format": "jpg",  # Tautulli defaults to PNG, about five times the size
         }
-        if fallback:
-            params["fallback"] = fallback
         try:
             timeout = aiohttp.ClientTimeout(total=10)
             async with self.session.get(self.tautulli_api_url, params=params, timeout=timeout) as response:

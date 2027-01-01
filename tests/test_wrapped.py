@@ -170,7 +170,7 @@ def test_someone_elses_year_is_private(monkeypatch):
 
 
 def test_a_poster_that_wont_load_uses_the_titles_current_one(monkeypatch):
-    async def get_image(self, key, width=300, height=450, fallback=None):
+    async def get_image(self, key, width=300, height=450):
         return None if key == "/t/Cold Open" else (key or "").encode() or None
 
     monkeypatch.setattr(FakeTautulli, "get_image", get_image)
@@ -189,7 +189,7 @@ def test_a_poster_that_wont_load_uses_the_titles_current_one(monkeypatch):
 def test_a_slow_current_poster_lookup_is_given_up(monkeypatch):
     from plexbot.cogs import wrapped
 
-    async def no_image(self, key, width=300, height=450, fallback=None):
+    async def no_image(self, key, width=300, height=450):
         return None
 
     async def hang(self, rating_key):

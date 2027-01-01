@@ -504,7 +504,7 @@ class TestChartView:
             row["media_type"] = "episode"
         fetched = []
 
-        async def get_image(self, key, width=300, height=450, fallback=None):
+        async def get_image(self, key, width=300, height=450):
             from fakes import _png
 
             fetched.append(key)

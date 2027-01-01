@@ -481,11 +481,8 @@ class MediaCache:
                         "thumb": metadata.get("thumb"),
                         "year": metadata.get("year"),
                         "play_count": metadata.get("play_count", 0),
-                        "last_played": metadata.get("last_played"),
                         "summary": metadata.get("summary", ""),
                         "rating": metadata.get("rating", ""),
-                        "parent_rating_key": metadata.get("parent_rating_key"),
-                        "grandparent_rating_key": metadata.get("grandparent_rating_key"),
                         "tmdb_id": TMDB.id_from_guids(metadata.get("guids")),
                     }
                 return {}

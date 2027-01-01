@@ -72,18 +72,16 @@ async def plex_image(
     filename: str,
     width: int = 300,
     height: int = 450,
-    fallback: Optional[str] = None,
 ) -> Optional[Attachment]:
     """Fetch a Plex image (poster, art, preview frame) through Tautulli's image proxy.
 
-    A missing or failed image means no image, never a placeholder, so callers opt into a
-    Tautulli substitute (fallback="poster") only deliberately.
+    A missing or failed image means no image, never a placeholder.
     """
     if not key:
         return None
     try:
         data = await asyncio.wait_for(
-            tautulli.get_image(key, width, height, fallback=fallback), timeout=IMAGE_TIMEOUT
+            tautulli.get_image(key, width, height), timeout=IMAGE_TIMEOUT
         )
     except TimeoutError:
         logger.warning(f"Timed out fetching Plex image {key}")
