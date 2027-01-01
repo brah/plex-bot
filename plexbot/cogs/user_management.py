@@ -202,7 +202,7 @@ class UserManagement(commands.Cog):
     async def _choices(self, typed: str, *, linked_only: bool = False) -> dict:
         by_plex = {m["plex_username"]: m for m in UserMappings.load_user_mappings()}
         pairs = []
-        for row in await self.users.everyone() or []:
+        for row in await self.users.everyone(for_autocomplete=True) or []:
             entry = by_plex.get(row["username"], {})
             if linked_only and not entry.get("discord_id"):
                 continue

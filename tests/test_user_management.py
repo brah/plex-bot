@@ -8,7 +8,7 @@ import nextcord
 import pytest
 from fakes import FakeTautulli, Recorder, build_cog_bot, interaction
 
-from plexbot import utilities
+from plexbot import plex_users, utilities
 from plexbot.cogs.user_management import UserManagement, users_card
 from plexbot.utilities import UserMappings
 
@@ -230,6 +230,32 @@ def test_autocomplete_lists_plex_users_only_to_admins(monkeypatch):
     assert sent[:2] == [{}, {}]
     assert "alice" in sent[2].values()
     assert "alice" in sent[3].values()
+
+
+def test_suggestions_wait_thirty_seconds_after_tautulli_fails(monkeypatch):
+    clock = SimpleNamespace(seconds=1000.0)
+    monkeypatch.setattr(plex_users, "time", SimpleNamespace(monotonic=lambda: clock.seconds))
+    tautulli = FakeTautulli([], reachable=False)
+    tautulli.users = USERS
+    get_users = tautulli.get_users
+    asked = []
+
+    async def counted_get_users():
+        asked.append(clock.seconds)
+        return await get_users()
+
+    tautulli.get_users = counted_get_users
+
+    async def run(bot, cog):
+        assert [await cog._choices("") for _ in range(10)] == [{}] * 10
+        tautulli.reachable = True
+        clock.seconds += 29
+        assert await cog._choices("") == {}
+        clock.seconds += 1
+        assert "alice" in (await cog._choices("")).values()
+
+    _run(run, tautulli)
+    assert asked == [1000, 1030]
 
 
 def test_admin_commands_registered_and_old_names_redirect():
